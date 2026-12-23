@@ -389,7 +389,7 @@ with st.sidebar:
     agora = datetime.now()
     if agora.weekday() == 4 and agora.hour >= 8:
         st.markdown(
-            "<div style='color:#FF85C0; font-weight:700; font-size:0.85rem;'>Sexta Feita, 8:00... quem fez... fez...</div>",
+            "<div style='color:#FF85C0; font-weight:700; font-size:0.85rem;'>Sexta Feira, 8:00... quem fez... fez...</div>",
             unsafe_allow_html=True,
         )
     else:
