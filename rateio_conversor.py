@@ -1,0 +1,522 @@
+import streamlit as st
+import pandas as pd
+import re
+import os
+from datetime import datetime
+
+# --- Configuração da Página ---
+st.set_page_config(
+    page_title="Conversor de UC – GD Goiás",
+    page_icon="⚡",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# --- CSS Customizado (Visual Moderno) ---
+st.markdown(
+    """
+    <style>
+        /* Fonte e espaçamento geral */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+        html, body, [class*="css"] {
+            font-family: 'Inter', 'Segoe UI', sans-serif;
+        }
+
+        /* Reduz espaço morto no topo */
+        .block-container {
+            padding-top: 2rem;
+            padding-bottom: 2.5rem;
+            max-width: 1100px;
+        }
+
+        /* Sidebar moderna em azul GD Goiás */
+        section[data-testid="stSidebar"] {
+            background: linear-gradient(180deg, #0D1F36 0%, #142E4F 100%);
+            border-right: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        section[data-testid="stSidebar"] * {
+            color: #E6EEF8;
+        }
+        section[data-testid="stSidebar"] .stButton > button {
+            background: rgba(255, 255, 255, 0.10);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            color: #FFFFFF;
+            border-radius: 10px;
+            font-weight: 600;
+            transition: all 0.2s ease;
+        }
+        section[data-testid="stSidebar"] .stButton > button:hover {
+            background: rgba(109, 184, 255, 0.25);
+            border-color: #6DB8FF;
+            transform: translateY(-1px);
+        }
+
+        /* Cabeçalho Hero */
+        .hero-card {
+            background: linear-gradient(135deg, #10243E 0%, #1D4E89 100%);
+            padding: 1.6rem 2rem;
+            border-radius: 16px;
+            color: white;
+            margin-bottom: 1.5rem;
+            box-shadow: 0 8px 24px rgba(16, 36, 62, 0.18);
+        }
+        .hero-badge {
+            display: inline-block;
+            background: rgba(109, 184, 255, 0.2);
+            color: #9ED0FF;
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            margin-bottom: 0.6rem;
+        }
+        .hero-title {
+            font-size: 1.85rem;
+            font-weight: 700;
+            margin: 0;
+            line-height: 1.2;
+        }
+        .hero-subtitle {
+            color: #CFE0F5;
+            font-size: 0.95rem;
+            margin-top: 0.35rem;
+            margin-bottom: 0;
+        }
+
+        /* Card de status na sidebar */
+        .sidebar-status {
+            background: rgba(255, 255, 255, 0.07);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 12px;
+            padding: 14px 16px;
+            margin: 12px 0;
+        }
+        .sidebar-status-label {
+            font-size: 0.7rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            color: #8FB2D9;
+            margin-bottom: 6px;
+        }
+        .sidebar-status-value {
+            font-size: 1.35rem;
+            font-weight: 700;
+            color: #4ADE80;
+            margin: 0;
+        }
+        .sidebar-status-sub {
+            font-size: 0.78rem;
+            color: #B9CDE3;
+            margin-top: 4px;
+        }
+
+        /* Caixa de texto estilizada */
+        textarea {
+            font-family: 'Consolas', 'Fira Code', monospace !important;
+            font-size: 0.95rem !important;
+            border-radius: 12px !important;
+            border: 1px solid rgba(100, 116, 139, 0.35) !important;
+            padding: 14px !important;
+        }
+        textarea:focus {
+            border-color: #2563EB !important;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15) !important;
+        }
+
+        /* Botões principais */
+        div[data-testid="stButton"] > button[kind="primary"] {
+            background: linear-gradient(135deg, #16A34A 0%, #15803D 100%);
+            border: none;
+            border-radius: 10px;
+            font-weight: 600;
+            font-size: 0.95rem;
+            padding: 0.65rem 1.2rem;
+            box-shadow: 0 4px 14px rgba(22, 163, 74, 0.25);
+            transition: all 0.2s ease;
+        }
+        div[data-testid="stButton"] > button[kind="primary"]:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 6px 18px rgba(22, 163, 74, 0.35);
+        }
+
+        div[data-testid="stDownloadButton"] > button {
+            border-radius: 10px;
+            font-weight: 600;
+            padding: 0.6rem 1.2rem;
+            transition: all 0.2s ease;
+        }
+
+        /* Cards de métricas */
+        div[data-testid="stMetric"] {
+            background: rgba(148, 163, 184, 0.08);
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            border-radius: 12px;
+            padding: 14px 18px;
+        }
+
+        /* Esconde menu padrão desnecessário no rodapé */
+        footer {visibility: hidden;}
+        #MainMenu {visibility: hidden;}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+# --- Pré-compilação de Regex ---
+PADRAO_NAO_DIGITOS = re.compile(r"\D")
+PADRAO_ESPACOS = re.compile(r"\s+")
+PADRAO_FLOAT_PONTO = re.compile(r"^\d+\.\d+$")
+
+ARQUIVO_PARQUET = "base_mapeamento.parquet"
+ARQUIVO_CSV = "base_mapeamento.csv"
+
+
+def _normalizar_nome_coluna(nome: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(nome).upper())
+
+
+@st.cache_resource(show_spinner="Carregando base de mapeamento...")
+def carregar_base_mapeamento():
+    """
+    Carrega prioritariamente base_mapeamento.parquet (muito mais rápido e leve).
+    Se não existir, faz fallback para base_mapeamento.csv.
+    Aceita tanto:
+      - "UC_ANTIGA";"UC_ANEEL"
+      - "ID";"NUM_UC_ANEEL";"NUM_UC_ANTIGA";"DATA_ATIVACAO"
+    """
+    caminho = None
+    tipo = None
+
+    if os.path.exists(ARQUIVO_PARQUET):
+        caminho = ARQUIVO_PARQUET
+        tipo = "parquet"
+    elif os.path.exists(ARQUIVO_CSV):
+        caminho = ARQUIVO_CSV
+        tipo = "csv"
+    else:
+        return None, None, None, "Nenhum arquivo de base encontrado (base_mapeamento.parquet ou base_mapeamento.csv)."
+
+    try:
+        if tipo == "parquet":
+            df = pd.read_parquet(caminho)
+        else:
+            df = pd.read_csv(caminho, sep=";", dtype=str, encoding="utf-8-sig")
+
+        colunas_norm = {_normalizar_nome_coluna(c): c for c in df.columns}
+
+        col_antiga = None
+        col_nova = None
+
+        for norm, original in colunas_norm.items():
+            if "UCANTIGA" in norm or "NUMUCANTIGA" in norm:
+                col_antiga = original
+            if "UCANEEL" in norm or "NUMUCANEEL" in norm:
+                col_nova = original
+
+        if col_antiga is None or col_nova is None:
+            if len(df.columns) >= 4:
+                col_nova = df.columns[1]
+                col_antiga = df.columns[2]
+            elif len(df.columns) >= 2:
+                col_antiga = df.columns[0]
+                col_nova = df.columns[1]
+            else:
+                return None, None, None, "A base não possui colunas suficientes."
+
+        serie_nova_str = (
+            df[col_nova]
+            .fillna("")
+            .astype(str)
+            .str.replace(r"\.0+$", "", regex=True)
+            .str.replace(r"\D", "", regex=True)
+        )
+        serie_antiga_str = (
+            df[col_antiga]
+            .fillna("")
+            .astype(str)
+            .str.replace(r"\.0+$", "", regex=True)
+            .str.replace(r"\D", "", regex=True)
+        )
+
+        num_nova = pd.to_numeric(serie_nova_str, errors="coerce")
+        num_antiga = pd.to_numeric(serie_antiga_str, errors="coerce")
+
+        mask_nova = num_nova.notna()
+        num_nova_valid = num_nova[mask_nova].astype("int64")
+        num_antiga_valid = num_antiga[mask_nova]
+
+        conjunto_novas = set(num_nova_valid.tolist())
+
+        mask_antiga = num_antiga_valid.notna()
+        mapa_antiga = dict(
+            zip(
+                num_antiga_valid[mask_antiga].astype("int64").tolist(),
+                num_nova_valid[mask_antiga].tolist(),
+            )
+        )
+
+        info_origem = f"{os.path.basename(caminho)} ({tipo.upper()})"
+        return mapa_antiga, conjunto_novas, info_origem, None
+
+    except Exception as e:
+        return None, None, None, f"Erro ao ler a base: {e}"
+
+
+def processar_texto(conteudo: str, mapa_antiga: dict, conjunto_novas: set):
+    linhas = conteudo.split("\n")
+    dados_processados = []
+    relatorio_erros = []
+    soma_percentuais = 0.0
+    houve_percentual = False
+
+    nao_digitos_sub = PADRAO_NAO_DIGITOS.sub
+    espacos_split = PADRAO_ESPACOS.split
+    float_ponto_match = PADRAO_FLOAT_PONTO.match
+
+    for idx, linha in enumerate(linhas, start=1):
+        linha_limpa = linha.strip()
+        if not linha_limpa:
+            continue
+
+        partes = espacos_split(linha_limpa)
+        uc_crua = None
+        percentual_float = 0.0
+        uc_encontrada = False
+
+        for parte in partes[:2]:
+            if (
+                "," in parte
+                or float_ponto_match(parte)
+                or (parte.isdigit() and len(parte) <= 3 and int(parte) <= 100)
+            ):
+                try:
+                    percentual_float = float(parte.replace(",", "."))
+                except ValueError:
+                    percentual_float = 0.0
+            else:
+                uc_crua = nao_digitos_sub("", parte)
+                if uc_crua:
+                    uc_encontrada = True
+
+        if not uc_encontrada and list(filter(None, partes)):
+            relatorio_erros.append(
+                {
+                    "Linha": idx,
+                    "Conteúdo Original": linha_limpa,
+                    "Motivo": "Não foi possível identificar uma UC nesta linha.",
+                }
+            )
+            continue
+
+        if uc_crua:
+            uc_num = int(uc_crua)
+            if uc_num in mapa_antiga:
+                uc_final = str(mapa_antiga[uc_num]).zfill(15)
+            elif uc_num in conjunto_novas:
+                uc_final = uc_crua.zfill(15)
+            else:
+                relatorio_erros.append(
+                    {
+                        "Linha": idx,
+                        "Conteúdo Original": linha_limpa,
+                        "Motivo": "UC INATIVA ou ERRADA (não consta como UC Antiga nem UC ANEEL na base).",
+                    }
+                )
+                continue
+
+            percentual_str = f"{percentual_float:.2f}".replace(".", ",")
+            dados_processados.append((uc_final, percentual_str))
+            soma_percentuais += percentual_float
+            if percentual_float > 0:
+                houve_percentual = True
+
+    return dados_processados, relatorio_erros, soma_percentuais, houve_percentual
+
+
+# --- Carregamento da Base ---
+mapa_antiga, conjunto_novas, info_origem, erro_base = carregar_base_mapeamento()
+
+# --- Estado da caixa de texto (para o botão Limpar funcionar de verdade) ---
+if "texto_entrada" not in st.session_state:
+    st.session_state.texto_entrada = ""
+
+def limpar_entrada():
+    st.session_state.texto_entrada = ""
+
+# --- Barra Lateral ---
+with st.sidebar:
+    st.markdown(
+        """
+        <div style="margin-bottom: 10px;">
+            <div style="font-size: 0.78rem; font-weight: 700; letter-spacing: 0.12em; color: #6DB8FF;"> GD GOIÁS</div>
+            <div style="font-size: 1.55rem; font-weight: 700; color: #FFFFFF; line-height: 1.2;">Conversor de UC</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if erro_base:
+        st.error(erro_base)
+    else:
+        total_fmt = f"{len(conjunto_novas):,}".replace(",", ".")
+        st.markdown(
+            f"""
+            <div class="sidebar-status">
+                <div class="sidebar-status-label">● BASE ATIVA</div>
+                <div class="sidebar-status-value">{total_fmt}</div>
+                <div class="sidebar-status-sub">UCs ANEEL carregadas<br>Fonte: <b>{info_origem}</b></div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    if st.button("↻ Recarregar base", use_container_width=True):
+        st.cache_resource.clear()
+        st.rerun()
+
+    st.markdown("<div style='height: 1.5rem;'></div>", unsafe_allow_html=True)
+    st.markdown(
+        """
+        <div style="font-size: 0.78rem; color: #9FB8D2; line-height: 1.5;">
+            <b>Formato de saída:</b><br>
+            <code>UC_15_DIGITOS;PERCENTUAL</code><br>
+            Separador ponto e vírgula e 2 casas decimais.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.divider()
+    agora = datetime.now()
+    if agora.weekday() == 4 and agora.hour >= 8:
+        st.markdown(
+            "<div style='color:#FF85C0; font-weight:700; font-size:0.85rem;'>Sexta Feita, 8:00... quem fez... fez...</div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.caption("Idealizado por Naelsen Pinho do Nascimento • 2026 PROMAX")
+
+
+# --- Cabeçalho Principal ---
+st.markdown(
+    """
+    <div class="hero-card">
+        <div class="hero-badge">Validação & Formatação</div>
+        <h1 class="hero-title">Processar Rateio de UCs</h1>
+        <p class="hero-subtitle">Cole a lista de Unidades Consumidoras e percentuais para validar na base e gerar os arquivos CSV e TXT padronizados.</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+if erro_base:
+    st.stop()
+
+# --- Área de Entrada ---
+conteudo_input = st.text_area(
+    "Lista de entrada (UC e Percentual):",
+    key="texto_entrada",
+    height=300,
+    placeholder="Exemplo:\n12345678 50,00\n98765432 50,00",
+)
+
+linhas_validas = [l for l in conteudo_input.split("\n") if l.strip()] if conteudo_input.strip() else []
+
+col_info, col_btn1, col_btn2 = st.columns([2, 2.2, 1.2])
+with col_info:
+    st.markdown(
+        f"<div style='padding-top:10px; font-size:0.9rem; color:#64748B;'><b>{len(linhas_validas)}</b> linha{'s' if len(linhas_validas) != 1 else ''} inserida{'s' if len(linhas_validas) != 1 else ''}</div>",
+        unsafe_allow_html=True,
+    )
+with col_btn1:
+    btn_validar = st.button("✔ Validar e gerar arquivos", type="primary", use_container_width=True)
+with col_btn2:
+    st.button("🗑 Limpar", on_click=limpar_entrada, use_container_width=True)
+
+# --- Processamento ---
+if btn_validar:
+    if not conteudo_input.strip():
+        st.warning("Por favor, insira ou cole os dados para processar.")
+        st.stop()
+
+    dados, erros, soma_pct, houve_pct = processar_texto(conteudo_input, mapa_antiga, conjunto_novas)
+
+    st.markdown("---")
+
+    # Caso existam erros
+    if erros:
+        c1, c2 = st.columns(2)
+        c1.metric("Registros Válidos", len(dados))
+        c2.metric("Erros Encontrados", len(erros))
+
+        st.error(
+            f"O processamento foi interrompido! Foram identificadas **{len(erros)}** "
+            "Unidades Consumidoras que não constam na base de dados."
+        )
+        st.dataframe(pd.DataFrame(erros), use_container_width=True, hide_index=True)
+
+        linhas_log = [
+            f"=== RELATORIO DE ERROS DE PLANILHA - {datetime.now().strftime('%d/%m/%Y %H:%M:%S')} ===",
+            "O arquivo final NAO foi gerado porque os seguintes dados nao batem com a planilha:\n",
+            f"{'LINHA':<7} | {'CONTEUDO ORIGINAL':<40} | MOTIVO DO PROBLEMA",
+            "-" * 100,
+        ]
+        for e in erros:
+            linhas_log.append(f"Linha {e['Linha']:<2} | {e['Conteúdo Original']:<40} | {e['Motivo']}")
+
+        st.download_button(
+            label="📥 Baixar relatório de erros (erros_validacao.txt)",
+            data="\n".join(linhas_log).encode("utf-8"),
+            file_name="erros_validacao.txt",
+            mime="text/plain",
+            use_container_width=True,
+        )
+        st.stop()
+
+    if not dados:
+        st.error("Nenhum dado válido foi encontrado.")
+        st.stop()
+
+    # Cards de resumo
+    m1, m2, m3 = st.columns(3)
+    m1.metric("UCs Validadas", f"{len(dados):,}".replace(",", "."))
+    m2.metric("Soma dos Percentuais", f"{soma_pct:.2f}%".replace(".", ","))
+    m3.metric("Status", "Pronto" if (not houve_pct or round(soma_pct, 2) == 100.00) else "Atenção")
+
+    if len(dados) > 3000:
+        st.warning(f"Atenção: você inseriu **{len(dados)}** linhas (limite recomendado: 3.000).")
+
+    if houve_pct and round(soma_pct, 2) != 100.00:
+        st.warning(
+            f"Atenção! O somatório dos percentuais é de **{round(soma_pct, 2):.2f}%** e **não deu 100%**."
+        )
+    else:
+        st.success(f"Tudo certo! **{len(dados)}** registros validados e prontos para download.")
+
+    df_saida = pd.DataFrame(dados, columns=["UC_ANEEL", "PERCENTUAL"])
+    with st.expander("👁 Visualizar prévia dos dados gerados"):
+        st.dataframe(df_saida, use_container_width=True, hide_index=True)
+
+    conteudo_final = "\n".join(f"{uc};{pct}" for uc, pct in dados) + "\n"
+    nome_padrao = f"rateio_convertido_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+
+    c_dl1, c_dl2 = st.columns(2)
+    with c_dl1:
+        st.download_button(
+            label="📥 Baixar arquivo CSV",
+            data=conteudo_final.encode("utf-8"),
+            file_name=f"{nome_padrao}.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+    with c_dl2:
+        st.download_button(
+            label="📥 Baixar arquivo TXT",
+            data=conteudo_final.encode("utf-8"),
+            file_name=f"{nome_padrao}.txt",
+            mime="text/plain",
+            use_container_width=True,
+        )
