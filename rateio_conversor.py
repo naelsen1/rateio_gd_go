@@ -16,21 +16,18 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-        /* Fonte e espaçamento geral */
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
         html, body, [class*="css"] {
             font-family: 'Inter', 'Segoe UI', sans-serif;
         }
 
-        /* Reduz espaço morto no topo */
         .block-container {
             padding-top: 2rem;
             padding-bottom: 2.5rem;
             max-width: 1100px;
         }
 
-        /* Sidebar moderna em azul GD Goiás */
         section[data-testid="stSidebar"] {
             background: linear-gradient(180deg, #0D1F36 0%, #142E4F 100%);
             border-right: 1px solid rgba(255, 255, 255, 0.08);
@@ -52,7 +49,6 @@ st.markdown(
             transform: translateY(-1px);
         }
 
-        /* Cabeçalho Hero */
         .hero-card {
             background: linear-gradient(135deg, #10243E 0%, #1D4E89 100%);
             padding: 1.6rem 2rem;
@@ -86,7 +82,6 @@ st.markdown(
             margin-bottom: 0;
         }
 
-        /* Card de status na sidebar */
         .sidebar-status {
             background: rgba(255, 255, 255, 0.07);
             border: 1px solid rgba(255, 255, 255, 0.12);
@@ -113,7 +108,6 @@ st.markdown(
             margin-top: 4px;
         }
 
-        /* Caixa de texto estilizada */
         textarea {
             font-family: 'Consolas', 'Fira Code', monospace !important;
             font-size: 0.95rem !important;
@@ -126,7 +120,6 @@ st.markdown(
             box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15) !important;
         }
 
-        /* Botões principais */
         div[data-testid="stButton"] > button[kind="primary"] {
             background: linear-gradient(135deg, #16A34A 0%, #15803D 100%);
             border: none;
@@ -149,7 +142,6 @@ st.markdown(
             transition: all 0.2s ease;
         }
 
-        /* Cards de métricas */
         div[data-testid="stMetric"] {
             background: rgba(148, 163, 184, 0.08);
             border: 1px solid rgba(148, 163, 184, 0.22);
@@ -157,7 +149,6 @@ st.markdown(
             padding: 14px 18px;
         }
 
-        /* Esconde menu padrão desnecessário no rodapé */
         footer {visibility: hidden;}
         #MainMenu {visibility: hidden;}
     </style>
@@ -339,19 +330,24 @@ def processar_texto(conteudo: str, mapa_antiga: dict, conjunto_novas: set):
 # --- Carregamento da Base ---
 mapa_antiga, conjunto_novas, info_origem, erro_base = carregar_base_mapeamento()
 
-# --- Estado da caixa de texto (para o botão Limpar funcionar de verdade) ---
+# --- Estado Persistente ---
 if "texto_entrada" not in st.session_state:
     st.session_state.texto_entrada = ""
+if "resultado_validacao" not in st.session_state:
+    st.session_state.resultado_validacao = None
+
 
 def limpar_entrada():
     st.session_state.texto_entrada = ""
+    st.session_state.resultado_validacao = None
+
 
 # --- Barra Lateral ---
 with st.sidebar:
     st.markdown(
         """
         <div style="margin-bottom: 10px;">
-            <div style="font-size: 0.78rem; font-weight: 700; letter-spacing: 0.12em; color: #6DB8FF;"> GD GOIÁS</div>
+            <div style="font-size: 0.78rem; font-weight: 700; letter-spacing: 0.12em; color: #6DB8FF;">⚡ GD GOIÁS</div>
             <div style="font-size: 1.55rem; font-weight: 700; color: #FFFFFF; line-height: 1.2;">Conversor de UC</div>
         </div>
         """,
@@ -406,7 +402,7 @@ st.markdown(
     <div class="hero-card">
         <div class="hero-badge">Validação & Formatação</div>
         <h1 class="hero-title">Processar Rateio de UCs</h1>
-        <p class="hero-subtitle">Cole a lista de Unidades Consumidoras e percentuais para validar na base e gerar os arquivos CSV e TXT padronizados.</p>
+        <p class="hero-subtitle">Cole a lista de Unidades Consumidoras e percentuais para validar na base ANEEL e gerar os arquivos CSV e TXT padronizados.</p>
     </div>
     """,
     unsafe_allow_html=True,
@@ -436,17 +432,36 @@ with col_btn1:
 with col_btn2:
     st.button("🗑 Limpar", on_click=limpar_entrada, use_container_width=True)
 
-# --- Processamento ---
+# --- Processamento (salva no session_state para não sumir ao baixar) ---
 if btn_validar:
     if not conteudo_input.strip():
+        st.session_state.resultado_validacao = None
         st.warning("Por favor, insira ou cole os dados para processar.")
-        st.stop()
+    else:
+        dados, erros, soma_pct, houve_pct = processar_texto(
+            conteudo_input, mapa_antiga, conjunto_novas
+        )
+        st.session_state.resultado_validacao = {
+            "dados": dados,
+            "erros": erros,
+            "soma_pct": soma_pct,
+            "houve_pct": houve_pct,
+            "timestamp": datetime.now().strftime("%Y%m%d_%H%M%S"),
+            "data_hora_log": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
+        }
 
-    dados, erros, soma_pct, houve_pct = processar_texto(conteudo_input, mapa_antiga, conjunto_novas)
+# --- Exibição dos Resultados (persistente após download) ---
+resultado = st.session_state.resultado_validacao
+
+if resultado is not None:
+    dados = resultado["dados"]
+    erros = resultado["erros"]
+    soma_pct = resultado["soma_pct"]
+    houve_pct = resultado["houve_pct"]
+    nome_padrao = f"rateio_convertido_{resultado['timestamp']}"
 
     st.markdown("---")
 
-    # Caso existam erros
     if erros:
         c1, c2 = st.columns(2)
         c1.metric("Registros Válidos", len(dados))
@@ -459,7 +474,7 @@ if btn_validar:
         st.dataframe(pd.DataFrame(erros), use_container_width=True, hide_index=True)
 
         linhas_log = [
-            f"=== RELATORIO DE ERROS DE PLANILHA - {datetime.now().strftime('%d/%m/%Y %H:%M:%S')} ===",
+            f"=== RELATORIO DE ERROS DE PLANILHA - {resultado['data_hora_log']} ===",
             "O arquivo final NAO foi gerado porque os seguintes dados nao batem com a planilha:\n",
             f"{'LINHA':<7} | {'CONTEUDO ORIGINAL':<40} | MOTIVO DO PROBLEMA",
             "-" * 100,
@@ -474,49 +489,44 @@ if btn_validar:
             mime="text/plain",
             use_container_width=True,
         )
-        st.stop()
-
-    if not dados:
+    elif not dados:
         st.error("Nenhum dado válido foi encontrado.")
-        st.stop()
-
-    # Cards de resumo
-    m1, m2, m3 = st.columns(3)
-    m1.metric("UCs Validadas", f"{len(dados):,}".replace(",", "."))
-    m2.metric("Soma dos Percentuais", f"{soma_pct:.2f}%".replace(".", ","))
-    m3.metric("Status", "Pronto" if (not houve_pct or round(soma_pct, 2) == 100.00) else "Atenção")
-
-    if len(dados) > 3000:
-        st.warning(f"Atenção: você inseriu **{len(dados)}** linhas (limite recomendado: 3.000).")
-
-    if houve_pct and round(soma_pct, 2) != 100.00:
-        st.warning(
-            f"Atenção! O somatório dos percentuais é de **{round(soma_pct, 2):.2f}%** e **não deu 100%**."
-        )
     else:
-        st.success(f"Tudo certo! **{len(dados)}** registros validados e prontos para download.")
+        m1, m2, m3 = st.columns(3)
+        m1.metric("UCs Validadas", f"{len(dados):,}".replace(",", "."))
+        m2.metric("Soma dos Percentuais", f"{soma_pct:.2f}%".replace(".", ","))
+        m3.metric("Status", "Pronto" if (not houve_pct or round(soma_pct, 2) == 100.00) else "Atenção")
 
-    df_saida = pd.DataFrame(dados, columns=["UC_ANEEL", "PERCENTUAL"])
-    with st.expander("👁 Visualizar prévia dos dados gerados"):
-        st.dataframe(df_saida, use_container_width=True, hide_index=True)
+        if len(dados) > 3000:
+            st.warning(f"Atenção: você inseriu **{len(dados)}** linhas (limite recomendado: 3.000).")
 
-    conteudo_final = "\n".join(f"{uc};{pct}" for uc, pct in dados) + "\n"
-    nome_padrao = f"rateio_convertido_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        if houve_pct and round(soma_pct, 2) != 100.00:
+            st.warning(
+                f"Atenção! O somatório dos percentuais é de **{round(soma_pct, 2):.2f}%** e **não deu 100%**."
+            )
+        else:
+            st.success(f"Tudo certo! **{len(dados)}** registros validados e prontos para download.")
 
-    c_dl1, c_dl2 = st.columns(2)
-    with c_dl1:
-        st.download_button(
-            label="📥 Baixar arquivo CSV",
-            data=conteudo_final.encode("utf-8"),
-            file_name=f"{nome_padrao}.csv",
-            mime="text/csv",
-            use_container_width=True,
-        )
-    with c_dl2:
-        st.download_button(
-            label="📥 Baixar arquivo TXT",
-            data=conteudo_final.encode("utf-8"),
-            file_name=f"{nome_padrao}.txt",
-            mime="text/plain",
-            use_container_width=True,
-        )
+        df_saida = pd.DataFrame(dados, columns=["UC_ANEEL", "PERCENTUAL"])
+        with st.expander("👁 Visualizar prévia dos dados gerados"):
+            st.dataframe(df_saida, use_container_width=True, hide_index=True)
+
+        conteudo_final = "\n".join(f"{uc};{pct}" for uc, pct in dados) + "\n"
+
+        c_dl1, c_dl2 = st.columns(2)
+        with c_dl1:
+            st.download_button(
+                label="📥 Baixar arquivo CSV",
+                data=conteudo_final.encode("utf-8"),
+                file_name=f"{nome_padrao}.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+        with c_dl2:
+            st.download_button(
+                label="📥 Baixar arquivo TXT",
+                data=conteudo_final.encode("utf-8"),
+                file_name=f"{nome_padrao}.txt",
+                mime="text/plain",
+                use_container_width=True,
+            )
