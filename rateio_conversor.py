@@ -169,14 +169,11 @@ def _normalizar_nome_coluna(nome: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", str(nome).upper())
 
 
-@st.cache_resource(show_spinner="Carregando base de mapeamento...")
+@st.cache_resource(show_spinner="Carregando base de mapeamento (modo econômico de memória)...")
 def carregar_base_mapeamento():
     """
-    Carrega prioritariamente base_mapeamento.parquet (muito mais rápido e leve).
-    Se não existir, faz fallback para base_mapeamento.csv.
-    Aceita tanto:
-      - "UC_ANTIGA";"UC_ANEEL"
-      - "ID";"NUM_UC_ANEEL";"NUM_UC_ANTIGA";"DATA_ATIVACAO"
+    Carrega apenas as 2 colunas necessárias (NUM_UC_ANEEL e NUM_UC_ANTIGA)
+    em formato int64 compacto, sem criar dict/set gigantes na RAM.
     """
     caminho = None
     tipo = None
@@ -192,12 +189,13 @@ def carregar_base_mapeamento():
 
     try:
         if tipo == "parquet":
-            df = pd.read_parquet(caminho)
+            # Lê apenas os nomes das colunas primeiro (zero consumo de RAM)
+            import pyarrow.parquet as pq
+            colunas_arquivo = pq.read_schema(caminho).names
         else:
-            df = pd.read_csv(caminho, sep=";", dtype=str, encoding="utf-8-sig")
+            colunas_arquivo = list(pd.read_csv(caminho, sep=";", nrows=0, encoding="utf-8-sig").columns)
 
-        colunas_norm = {_normalizar_nome_coluna(c): c for c in df.columns}
-
+        colunas_norm = {_normalizar_nome_coluna(c): c for c in colunas_arquivo}
         col_antiga = None
         col_nova = None
 
@@ -208,60 +206,56 @@ def carregar_base_mapeamento():
                 col_nova = original
 
         if col_antiga is None or col_nova is None:
-            if len(df.columns) >= 4:
-                col_nova = df.columns[1]
-                col_antiga = df.columns[2]
-            elif len(df.columns) >= 2:
-                col_antiga = df.columns[0]
-                col_nova = df.columns[1]
+            if len(colunas_arquivo) >= 4:
+                col_nova = colunas_arquivo[1]
+                col_antiga = colunas_arquivo[2]
+            elif len(colunas_arquivo) >= 2:
+                col_antiga = colunas_arquivo[0]
+                col_nova = colunas_arquivo[1]
             else:
                 return None, None, None, "A base não possui colunas suficientes."
 
-        serie_nova_str = (
-            df[col_nova]
-            .fillna("")
-            .astype(str)
-            .str.replace(r"\.0+$", "", regex=True)
-            .str.replace(r"\D", "", regex=True)
-        )
-        serie_antiga_str = (
-            df[col_antiga]
-            .fillna("")
-            .astype(str)
-            .str.replace(r"\.0+$", "", regex=True)
-            .str.replace(r"\D", "", regex=True)
-        )
+        # Lê SOMENTE as 2 colunas necessárias
+        if tipo == "parquet":
+            df = pd.read_parquet(caminho, columns=[col_nova, col_antiga])
+        else:
+            df = pd.read_csv(caminho, sep=";", usecols=[col_nova, col_antiga], dtype=str, encoding="utf-8-sig")
 
-        num_nova = pd.to_numeric(serie_nova_str, errors="coerce")
-        num_antiga = pd.to_numeric(serie_antiga_str, errors="coerce")
-
-        mask_nova = num_nova.notna()
-        num_nova_valid = num_nova[mask_nova].astype("int64")
-        num_antiga_valid = num_antiga[mask_nova]
-
-        conjunto_novas = set(num_nova_valid.tolist())
-
-        mask_antiga = num_antiga_valid.notna()
-        mapa_antiga = dict(
-            zip(
-                num_antiga_valid[mask_antiga].astype("int64").tolist(),
-                num_nova_valid[mask_antiga].tolist(),
+        # Limpeza segura e conversão para int64 (muito mais leve que str/dict/set)
+        def _limpar_para_int(serie):
+            if pd.api.types.is_integer_dtype(serie):
+                return serie.astype("int64")
+            return pd.to_numeric(
+                serie.fillna("")
+                .astype(str)
+                .str.replace(r"\.0+$", "", regex=True)
+                .str.replace(r"\D", "", regex=True),
+                errors="coerce",
             )
-        )
 
+        s_nova = _limpar_para_int(df[col_nova])
+        s_antiga = _limpar_para_int(df[col_antiga])
+        del df
+
+        mask_nova = s_nova.notna()
+        df_base = pd.DataFrame({
+            "nova": s_nova[mask_nova].astype("int64"),
+            "antiga": s_antiga[mask_nova].fillna(-1).astype("int64"),
+        })
+        del s_nova, s_antiga
+
+        total_ucs = int(df_base["nova"].nunique())
         info_origem = f"{os.path.basename(caminho)} ({tipo.upper()})"
-        return mapa_antiga, conjunto_novas, info_origem, None
+        return df_base, total_ucs, info_origem, None
 
     except Exception as e:
         return None, None, None, f"Erro ao ler a base: {e}"
 
 
-def processar_texto(conteudo: str, mapa_antiga: dict, conjunto_novas: set):
+def processar_texto(conteudo: str, df_base: pd.DataFrame):
     linhas = conteudo.split("\n")
-    dados_processados = []
+    itens_parsed = []
     relatorio_erros = []
-    soma_percentuais = 0.0
-    houve_percentual = False
 
     nao_digitos_sub = PADRAO_NAO_DIGITOS.sub
     espacos_split = PADRAO_ESPACOS.split
@@ -303,32 +297,51 @@ def processar_texto(conteudo: str, mapa_antiga: dict, conjunto_novas: set):
             continue
 
         if uc_crua:
-            uc_num = int(uc_crua)
-            if uc_num in mapa_antiga:
-                uc_final = str(mapa_antiga[uc_num]).zfill(15)
-            elif uc_num in conjunto_novas:
-                uc_final = uc_crua.zfill(15)
-            else:
-                relatorio_erros.append(
-                    {
-                        "Linha": idx,
-                        "Conteúdo Original": linha_limpa,
-                        "Motivo": "UC INATIVA ou ERRADA (não consta como UC Antiga nem UC ANEEL na base).",
-                    }
-                )
-                continue
+            itens_parsed.append((idx, linha_limpa, uc_crua, int(uc_crua), percentual_float))
 
-            percentual_str = f"{percentual_float:.2f}".replace(".", ",")
-            dados_processados.append((uc_final, percentual_str))
-            soma_percentuais += percentual_float
-            if percentual_float > 0:
-                houve_percentual = True
+    # Busca vetorizada apenas para as UCs coladas (baixíssimo consumo de RAM)
+    ucs_consulta = {item[3] for item in itens_parsed}
+    mapa_antiga_local = {}
+    novas_validas_local = set()
 
+    if ucs_consulta:
+        df_match_antiga = df_base[df_base["antiga"].isin(ucs_consulta)]
+        mapa_antiga_local = dict(zip(df_match_antiga["antiga"], df_match_antiga["nova"]))
+
+        df_match_nova = df_base[df_base["nova"].isin(ucs_consulta)]
+        novas_validas_local = set(df_match_nova["nova"].tolist())
+
+    dados_processados = []
+    soma_percentuais = 0.0
+    houve_percentual = False
+
+    for idx, linha_limpa, uc_crua, uc_num, percentual_float in itens_parsed:
+        if uc_num in mapa_antiga_local:
+            uc_final = str(mapa_antiga_local[uc_num]).zfill(15)
+        elif uc_num in novas_validas_local:
+            uc_final = uc_crua.zfill(15)
+        else:
+            relatorio_erros.append(
+                {
+                    "Linha": idx,
+                    "Conteúdo Original": linha_limpa,
+                    "Motivo": "UC INATIVA ou ERRADA (não consta como UC Antiga nem UC ANEEL na base).",
+                }
+            )
+            continue
+
+        percentual_str = f"{percentual_float:.2f}".replace(".", ",")
+        dados_processados.append((uc_final, percentual_str))
+        soma_percentuais += percentual_float
+        if percentual_float > 0:
+            houve_percentual = True
+
+    relatorio_erros.sort(key=lambda x: x["Linha"])
     return dados_processados, relatorio_erros, soma_percentuais, houve_percentual
 
 
 # --- Carregamento da Base ---
-mapa_antiga, conjunto_novas, info_origem, erro_base = carregar_base_mapeamento()
+df_base, total_ucs, info_origem, erro_base = carregar_base_mapeamento()
 
 # --- Estado Persistente ---
 if "texto_entrada" not in st.session_state:
@@ -357,7 +370,7 @@ with st.sidebar:
     if erro_base:
         st.error(erro_base)
     else:
-        total_fmt = f"{len(conjunto_novas):,}".replace(",", ".")
+        total_fmt = f"{total_ucs:,}".replace(",", ".")
         st.markdown(
             f"""
             <div class="sidebar-status">
@@ -389,7 +402,7 @@ with st.sidebar:
     agora = datetime.now()
     if agora.weekday() == 4 and agora.hour >= 8:
         st.markdown(
-            "<div style='color:#FF85C0; font-weight:700; font-size:0.85rem;'>Sexta Feira, 8:00... quem fez... fez...</div>",
+            "<div style='color:#FF85C0; font-weight:700; font-size:0.85rem;'>Sexta Feita, 8:00... quem fez... fez...</div>",
             unsafe_allow_html=True,
         )
     else:
@@ -438,9 +451,7 @@ if btn_validar:
         st.session_state.resultado_validacao = None
         st.warning("Por favor, insira ou cole os dados para processar.")
     else:
-        dados, erros, soma_pct, houve_pct = processar_texto(
-            conteudo_input, mapa_antiga, conjunto_novas
-        )
+        dados, erros, soma_pct, houve_pct = processar_texto(conteudo_input, df_base)
         st.session_state.resultado_validacao = {
             "dados": dados,
             "erros": erros,
