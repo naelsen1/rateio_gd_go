@@ -354,13 +354,36 @@ MENSAGENS_INCENTIVO = [
     "Menos retrabalho, mais inteligência e tempo livre para o que importa.",
 ]
 
+# --- Piadas Internas de GD (exibidas em "baralho", sem repetir até acabar todas) ---
 MENSAGENS_SPINNER = [
-    "Decifrando a planilha...",
-    "Conferindo UC por UC na lupa...",
-    "Vendo se esse rateio fecha em 100% mesmo...",
-    "Respirando fundo e validando na base ANEEL...",
-    "Traduzindo UC antiga pra ANEEL...",
+    "Vendo se esse rateio fecha em 100% ou em 99,99% por culpa do Excel...",
+    "Torcendo para não aparecer uma UC de 2012 perdida no meio da lista...",
+    "Calculando se o excedente sobra ou se vira lenda urbana...",
+    "Procurando o 0,01% que sumiu misteriosamente...",
+    "Traduzindo UC antiga pra ANEEL antes que alguém abra chamado...",
+    "Conferindo se o titular não mandou o rateio da usina errada...",
+    "Checando se tem UC duplicada escondida no meio de 200 linhas...",
+    "Consultando a base ANEEL — sem depender de 'achei que tava ativo'...",
+    "Lendo planilha de cliente com a fé em dia...",
+    "Verificando se o sol gerou mais que a criatividade da planilha...",
+    "Passando o pente fino pra não sobrar crédito órfão...",
+    "Preparando o CSV bonito pra não dar dor de cabeça na importação...",
+    "Perguntando pra base se essa UC existe mesmo ou é só impressão...",
+    "Desviando de vírgula de milhar e traço fantasma...",
+    "Ajeitando os 15 dígitos com todo carinho...",
 ]
+
+
+def proxima_mensagem_spinner() -> str:
+    """
+    Entrega uma piada de GD diferente a cada clique.
+    Só embaralha de novo depois que todas as frases já tiverem aparecido.
+    """
+    if "fila_spinner" not in st.session_state or not st.session_state.fila_spinner:
+        baralho = MENSAGENS_SPINNER.copy()
+        random.shuffle(baralho)
+        st.session_state.fila_spinner = baralho
+    return st.session_state.fila_spinner.pop()
 
 
 def obter_mensagem_data_especial(agora: datetime):
@@ -752,6 +775,7 @@ conteudo_para_processar = None
 linhas_origem = None
 origem_label = "Lista Colada"
 disparou_validacao = False
+msg_spinner_atual = None
 
 with aba_colar:
     with st.form("form_colar", clear_on_submit=False):
@@ -776,6 +800,7 @@ with aba_colar:
             linhas_origem = None
             origem_label = "Lista Colada"
             disparou_validacao = True
+            msg_spinner_atual = proxima_mensagem_spinner()
 
 with aba_arquivo:
     st.info("ℹ️ Este modo está em fase de testes — confira os dados gerados antes de enviar ao sistema.", icon="🧪")
@@ -786,8 +811,9 @@ with aba_arquivo:
     if arquivo_upload is not None:
         if st.button("✔ Ler formulário, validar e gerar arquivos", type="primary", use_container_width=True):
             nome_arq = arquivo_upload.name.lower()
+            msg_spinner_atual = proxima_mensagem_spinner()
             try:
-                with st.spinner(random.choice(MENSAGENS_SPINNER)):
+                with st.spinner(msg_spinner_atual):
                     if nome_arq.endswith((".xlsx", ".xls")):
                         conteudo_para_processar, linhas_origem = extrair_formulario_excel(arquivo_upload)
                         origem_label = "Excel"
@@ -810,7 +836,7 @@ if disparou_validacao:
         st.session_state.resultado_validacao = None
         st.warning("Nenhuma Unidade Consumidora válida foi encontrada na entrada.")
     else:
-        with st.spinner(random.choice(MENSAGENS_SPINNER)):
+        with st.spinner(msg_spinner_atual or proxima_mensagem_spinner()):
             t0 = time.perf_counter()
             dados, erros, soma_pct, houve_pct = processar_texto(
                 conteudo_para_processar, df_base, linhas_origem=linhas_origem
