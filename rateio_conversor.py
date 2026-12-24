@@ -2,155 +2,325 @@ import streamlit as st
 import pandas as pd
 import re
 import os
+import time
+import base64
+import random
 from datetime import datetime
 
 # --- Configuração da Página ---
 st.set_page_config(
-    page_title="Conversor de UC – GD Goiás",
+    page_title="Conversor de UC – Grupo Equatorial | GD Goiás",
     page_icon="⚡",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-# --- CSS Customizado (Visual Moderno) ---
+# --- CSS Customizado (Identidade Grupo Equatorial - "Nosso Jeito") ---
 st.markdown(
     """
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
         html, body, [class*="css"] {
             font-family: 'Inter', 'Segoe UI', sans-serif;
         }
 
         .block-container {
-            padding-top: 2rem;
+            padding-top: 1.8rem;
             padding-bottom: 2.5rem;
-            max-width: 1100px;
+            max-width: 1120px;
         }
 
+        /* Animação de respiração verde claro */
+        @keyframes respiracaoVerde {
+            0%, 100% {
+                opacity: 1;
+                text-shadow: 0 0 6px rgba(134, 239, 172, 0.55), 0 0 14px rgba(74, 222, 128, 0.35);
+            }
+            50% {
+                opacity: 0.6;
+                text-shadow: 0 0 2px rgba(134, 239, 172, 0.2), 0 0 6px rgba(74, 222, 128, 0.15);
+            }
+        }
+
+        @keyframes pulsoBolinha {
+            0%, 100% {
+                transform: scale(1);
+                box-shadow: 0 0 0 0 rgba(134, 239, 172, 0.7), 0 0 10px rgba(74, 222, 128, 0.8);
+            }
+            50% {
+                transform: scale(0.92);
+                box-shadow: 0 0 0 6px rgba(134, 239, 172, 0), 0 0 4px rgba(74, 222, 128, 0.3);
+            }
+        }
+
+        /* Sidebar Azul Royal Equatorial */
         section[data-testid="stSidebar"] {
-            background: linear-gradient(180deg, #0D1F36 0%, #142E4F 100%);
-            border-right: 1px solid rgba(255, 255, 255, 0.08);
+            background: linear-gradient(180deg, #162E99 0%, #0E1F6B 55%, #091547 100%);
+            border-right: 1px solid rgba(0, 229, 255, 0.22);
         }
         section[data-testid="stSidebar"] * {
-            color: #E6EEF8;
-        }
-        section[data-testid="stSidebar"] .stButton > button {
-            background: rgba(255, 255, 255, 0.10);
-            border: 1px solid rgba(255, 255, 255, 0.18);
-            color: #FFFFFF;
-            border-radius: 10px;
-            font-weight: 600;
-            transition: all 0.2s ease;
-        }
-        section[data-testid="stSidebar"] .stButton > button:hover {
-            background: rgba(109, 184, 255, 0.25);
-            border-color: #6DB8FF;
-            transform: translateY(-1px);
+            color: #EAF2FF;
         }
 
-        .hero-card {
-            background: linear-gradient(135deg, #10243E 0%, #1D4E89 100%);
-            padding: 1.6rem 2rem;
-            border-radius: 16px;
-            color: white;
-            margin-bottom: 1.5rem;
-            box-shadow: 0 8px 24px rgba(16, 36, 62, 0.18);
+        /* Logo oficial Grupo Equatorial na sidebar */
+        .eqtl-brand {
+            margin-bottom: 16px;
         }
-        .hero-badge {
-            display: inline-block;
-            background: rgba(109, 184, 255, 0.2);
-            color: #9ED0FF;
-            padding: 4px 12px;
-            border-radius: 999px;
-            font-size: 0.75rem;
-            font-weight: 600;
-            letter-spacing: 0.06em;
+        .eqtl-brand-img {
+            width: 100%;
+            max-width: 195px;
+            height: auto;
+            display: block;
+            margin-bottom: 8px;
+            mix-blend-mode: screen;
+        }
+        .eqtl-brand-top {
+            font-size: 0.68rem;
+            font-weight: 700;
+            letter-spacing: 0.18em;
+            color: #BFD7FF;
             text-transform: uppercase;
-            margin-bottom: 0.6rem;
         }
-        .hero-title {
-            font-size: 1.85rem;
-            font-weight: 700;
-            margin: 0;
-            line-height: 1.2;
+        .eqtl-brand-name {
+            font-size: 1.55rem;
+            font-weight: 800;
+            color: #FFFFFF;
+            letter-spacing: -0.02em;
+            line-height: 1.1;
+            margin-top: 2px;
         }
-        .hero-subtitle {
-            color: #CFE0F5;
-            font-size: 0.95rem;
-            margin-top: 0.35rem;
-            margin-bottom: 0;
-        }
-
-        .sidebar-status {
-            background: rgba(255, 255, 255, 0.07);
-            border: 1px solid rgba(255, 255, 255, 0.12);
-            border-radius: 12px;
-            padding: 14px 16px;
-            margin: 12px 0;
-        }
-        .sidebar-status-label {
-            font-size: 0.7rem;
-            font-weight: 700;
-            letter-spacing: 0.08em;
-            color: #8FB2D9;
-            margin-bottom: 6px;
-        }
-        .sidebar-status-value {
-            font-size: 1.35rem;
-            font-weight: 700;
-            color: #4ADE80;
-            margin: 0;
-        }
-        .sidebar-status-sub {
-            font-size: 0.78rem;
-            color: #B9CDE3;
+        .eqtl-brand-sub {
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: #00E5FF;
             margin-top: 4px;
         }
 
+        /* Card de status na sidebar */
+        .sidebar-status {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(134, 239, 172, 0.35);
+            border-radius: 16px;
+            padding: 15px 16px;
+            margin: 14px 0;
+            backdrop-filter: blur(6px);
+        }
+        .sidebar-status-label {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            letter-spacing: 0.09em;
+            color: #86EFAC;
+            margin-bottom: 8px;
+            animation: respiracaoVerde 2.6s ease-in-out infinite;
+        }
+        .status-dot {
+            display: inline-block;
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: #86EFAC;
+            animation: pulsoBolinha 2.6s ease-in-out infinite;
+        }
+        .sidebar-status-value {
+            font-size: 1.5rem;
+            font-weight: 800;
+            color: #86EFAC;
+            margin: 0;
+            animation: respiracaoVerde 2.6s ease-in-out infinite;
+        }
+        .sidebar-status-sub {
+            font-size: 0.78rem;
+            color: #C7DAFA;
+            margin-top: 4px;
+            line-height: 1.4;
+        }
+
+        /* Card de mensagem de incentivo na sidebar */
+        .sidebar-incentivo {
+            background: rgba(0, 229, 255, 0.08);
+            border-left: 3px solid #00E5FF;
+            border-radius: 0 12px 12px 0;
+            padding: 12px 14px;
+            margin-top: 14px;
+            font-size: 0.82rem;
+            color: #EAF2FF;
+            line-height: 1.5;
+            font-style: italic;
+        }
+        .sidebar-incentivo-titulo {
+            font-style: normal;
+            font-size: 0.68rem;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            color: #7CE8FF;
+            text-transform: uppercase;
+            margin-bottom: 5px;
+        }
+
+        /* Cabeçalho Hero inspirado no "Nosso Jeito" */
+        .hero-card {
+            position: relative;
+            overflow: hidden;
+            background: linear-gradient(135deg, #1B38B2 0%, #122782 65%, #0C1A59 100%);
+            padding: 1.85rem 2.2rem;
+            border-radius: 22px;
+            color: white;
+            margin-bottom: 1.5rem;
+            box-shadow: 0 12px 30px rgba(18, 39, 130, 0.28);
+        }
+        .hero-orb-gold {
+            position: absolute;
+            width: 140px;
+            height: 140px;
+            border-radius: 50%;
+            background: radial-gradient(circle at 30% 30%, #F7D469 0%, #B89332 100%);
+            opacity: 0.28;
+            bottom: -65px;
+            left: -40px;
+        }
+        .hero-pill-green {
+            position: absolute;
+            width: 34px;
+            height: 110px;
+            border-radius: 999px;
+            background: linear-gradient(180deg, #35D399 0%, #128C7E 100%);
+            right: 52px;
+            bottom: -24px;
+        }
+        .hero-pill-green::after {
+            content: "";
+            position: absolute;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: #FFFFFF;
+            top: 10px;
+            left: 10px;
+        }
+        .hero-pill-blue {
+            position: absolute;
+            width: 28px;
+            height: 76px;
+            border-radius: 999px;
+            background: linear-gradient(180deg, #4DA6FF 0%, #1E4FBF 100%);
+            right: 16px;
+            bottom: -24px;
+        }
+        .hero-pill-blue::after {
+            content: "";
+            position: absolute;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #FFFFFF;
+            top: 8px;
+            left: 8px;
+        }
+        .hero-badge {
+            position: relative;
+            z-index: 2;
+            display: inline-block;
+            background: rgba(0, 229, 255, 0.16);
+            border: 1px solid rgba(0, 229, 255, 0.45);
+            color: #7CE8FF;
+            padding: 4px 14px;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            margin-bottom: 0.65rem;
+        }
+        .hero-title {
+            position: relative;
+            z-index: 2;
+            font-size: 2rem;
+            font-weight: 800;
+            margin: 0;
+            line-height: 1.15;
+            background: linear-gradient(90deg, #FFFFFF 0%, #7CE8FF 55%, #00E5FF 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .hero-subtitle {
+            position: relative;
+            z-index: 2;
+            color: #D7E5FF;
+            font-size: 0.96rem;
+            margin-top: 0.45rem;
+            margin-bottom: 0;
+            max-width: 78%;
+        }
+
+        /* Caixa de texto */
         textarea {
             font-family: 'Consolas', 'Fira Code', monospace !important;
             font-size: 0.95rem !important;
-            border-radius: 12px !important;
-            border: 1px solid rgba(100, 116, 139, 0.35) !important;
+            border-radius: 14px !important;
+            border: 1.5px solid rgba(27, 56, 178, 0.25) !important;
             padding: 14px !important;
         }
         textarea:focus {
-            border-color: #2563EB !important;
-            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15) !important;
+            border-color: #00B8D9 !important;
+            box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.2) !important;
         }
 
+        /* Botão principal */
+        div[data-testid="stFormSubmitButton"] > button,
         div[data-testid="stButton"] > button[kind="primary"] {
-            background: linear-gradient(135deg, #16A34A 0%, #15803D 100%);
-            border: none;
-            border-radius: 10px;
-            font-weight: 600;
-            font-size: 0.95rem;
-            padding: 0.65rem 1.2rem;
-            box-shadow: 0 4px 14px rgba(22, 163, 74, 0.25);
-            transition: all 0.2s ease;
+            background: linear-gradient(90deg, #00C6FF 0%, #2EC59B 100%) !important;
+            color: #091547 !important;
+            border: none !important;
+            border-radius: 999px !important;
+            font-weight: 700 !important;
+            font-size: 0.96rem !important;
+            padding: 0.65rem 1.4rem !important;
+            box-shadow: 0 6px 18px rgba(0, 198, 255, 0.28) !important;
+            transition: all 0.2s ease !important;
         }
+        div[data-testid="stFormSubmitButton"] > button:hover,
         div[data-testid="stButton"] > button[kind="primary"]:hover {
             transform: translateY(-1px);
-            box-shadow: 0 6px 18px rgba(22, 163, 74, 0.35);
+            box-shadow: 0 8px 22px rgba(46, 197, 155, 0.4) !important;
         }
 
+        /* Botões de download */
         div[data-testid="stDownloadButton"] > button {
-            border-radius: 10px;
-            font-weight: 600;
-            padding: 0.6rem 1.2rem;
-            transition: all 0.2s ease;
+            border-radius: 999px !important;
+            font-weight: 600 !important;
+            border: 1.5px solid rgba(27, 56, 178, 0.28) !important;
+            padding: 0.6rem 1.2rem !important;
+            transition: all 0.2s ease !important;
+        }
+        div[data-testid="stDownloadButton"] > button:hover {
+            border-color: #00B8D9 !important;
+            transform: translateY(-1px);
         }
 
+        /* Cards de métricas */
         div[data-testid="stMetric"] {
-            background: rgba(148, 163, 184, 0.08);
-            border: 1px solid rgba(148, 163, 184, 0.22);
-            border-radius: 12px;
+            background: rgba(27, 56, 178, 0.05);
+            border: 1px solid rgba(27, 56, 178, 0.16);
+            border-top: 3px solid #00C6FF;
+            border-radius: 14px;
             padding: 14px 18px;
         }
 
+        /* Abas estilizadas */
+        button[data-baseweb="tab"] {
+            font-weight: 600 !important;
+            border-radius: 999px !important;
+            padding: 6px 16px !important;
+        }
+
+        /* Esconde barra superior/rodapé padrão */
         footer {visibility: hidden;}
         #MainMenu {visibility: hidden;}
+        header[data-testid="stHeader"] {background: transparent;}
     </style>
     """,
     unsafe_allow_html=True,
@@ -163,13 +333,30 @@ PADRAO_FLOAT_PONTO = re.compile(r"^\d+\.\d+$")
 
 ARQUIVO_PARQUET = "base_mapeamento.parquet"
 ARQUIVO_CSV = "base_mapeamento.csv"
+ARQUIVO_LOGO = "logo_equatorial.png"
+
+MENSAGENS_INCENTIVO = [
+    "Nosso jeito é ter atitude para transformar o futuro. Ótimo trabalho hoje!",
+    "Cada UC validada com cuidado faz toda a diferença no resultado do time.",
+    "Foco no que importa, agilidade no processo e excelência na entrega!",
+    "Grandes resultados nascem da dedicação nos detalhes de todos os dias.",
+    "Você está fazendo a diferença. Seguimos juntos, com energia e propósito!",
+    "Menos retrabalho, mais inteligência e tempo livre para o que importa.",
+]
+
+
+def carregar_logo_base64(caminho: str):
+    if os.path.exists(caminho):
+        with open(caminho, "rb") as f:
+            return base64.b64encode(f.read()).decode("utf-8")
+    return None
 
 
 def _normalizar_nome_coluna(nome: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", str(nome).upper())
 
 
-@st.cache_resource(show_spinner="Carregando base de mapeamento (modo econômico de memória)...")
+@st.cache_resource(show_spinner="Carregando base de mapeamento...")
 def carregar_base_mapeamento():
     """
     Carrega apenas as 2 colunas necessárias (NUM_UC_ANEEL e NUM_UC_ANTIGA)
@@ -185,11 +372,10 @@ def carregar_base_mapeamento():
         caminho = ARQUIVO_CSV
         tipo = "csv"
     else:
-        return None, None, None, "Nenhum arquivo de base encontrado (base_mapeamento.parquet ou base_mapeamento.csv)."
+        return None, None, "Nenhum arquivo de base encontrado (base_mapeamento.parquet ou base_mapeamento.csv)."
 
     try:
         if tipo == "parquet":
-            # Lê apenas os nomes das colunas primeiro (zero consumo de RAM)
             import pyarrow.parquet as pq
             colunas_arquivo = pq.read_schema(caminho).names
         else:
@@ -213,15 +399,13 @@ def carregar_base_mapeamento():
                 col_antiga = colunas_arquivo[0]
                 col_nova = colunas_arquivo[1]
             else:
-                return None, None, None, "A base não possui colunas suficientes."
+                return None, None, "A base não possui colunas suficientes."
 
-        # Lê SOMENTE as 2 colunas necessárias
         if tipo == "parquet":
             df = pd.read_parquet(caminho, columns=[col_nova, col_antiga])
         else:
             df = pd.read_csv(caminho, sep=";", usecols=[col_nova, col_antiga], dtype=str, encoding="utf-8-sig")
 
-        # Limpeza segura e conversão para int64 (muito mais leve que str/dict/set)
         def _limpar_para_int(serie):
             if pd.api.types.is_integer_dtype(serie):
                 return serie.astype("int64")
@@ -245,11 +429,10 @@ def carregar_base_mapeamento():
         del s_nova, s_antiga
 
         total_ucs = int(df_base["nova"].nunique())
-        info_origem = f"{os.path.basename(caminho)} ({tipo.upper()})"
-        return df_base, total_ucs, info_origem, None
+        return df_base, total_ucs, None
 
     except Exception as e:
-        return None, None, None, f"Erro ao ler a base: {e}"
+        return None, None, f"Erro ao ler a base: {e}"
 
 
 def processar_texto(conteudo: str, df_base: pd.DataFrame):
@@ -299,7 +482,6 @@ def processar_texto(conteudo: str, df_base: pd.DataFrame):
         if uc_crua:
             itens_parsed.append((idx, linha_limpa, uc_crua, int(uc_crua), percentual_float))
 
-    # Busca vetorizada apenas para as UCs coladas (baixíssimo consumo de RAM)
     ucs_consulta = {item[3] for item in itens_parsed}
     mapa_antiga_local = {}
     novas_validas_local = set()
@@ -340,32 +522,47 @@ def processar_texto(conteudo: str, df_base: pd.DataFrame):
     return dados_processados, relatorio_erros, soma_percentuais, houve_percentual
 
 
-# --- Carregamento da Base ---
-df_base, total_ucs, info_origem, erro_base = carregar_base_mapeamento()
+# --- Carregamento da Base e Logo ---
+df_base, total_ucs, erro_base = carregar_base_mapeamento()
+logo_b64 = carregar_logo_base64(ARQUIVO_LOGO)
 
 # --- Estado Persistente ---
 if "texto_entrada" not in st.session_state:
     st.session_state.texto_entrada = ""
 if "resultado_validacao" not in st.session_state:
     st.session_state.resultado_validacao = None
+if "mensagem_incentivo" not in st.session_state:
+    st.session_state.mensagem_incentivo = random.choice(MENSAGENS_INCENTIVO)
 
 
-def limpar_entrada():
+def limpar_tudo():
     st.session_state.texto_entrada = ""
     st.session_state.resultado_validacao = None
 
 
 # --- Barra Lateral ---
 with st.sidebar:
-    st.markdown(
-        """
-        <div style="margin-bottom: 10px;">
-            <div style="font-size: 0.78rem; font-weight: 700; letter-spacing: 0.12em; color: #6DB8FF;">⚡ GD GOIÁS</div>
-            <div style="font-size: 1.55rem; font-weight: 700; color: #FFFFFF; line-height: 1.2;">Conversor de UC</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    if logo_b64:
+        st.markdown(
+            f"""
+            <div class="eqtl-brand">
+                <img class="eqtl-brand-img" src="data:image/png;base64,{logo_b64}" alt="Grupo Equatorial">
+                <div class="eqtl-brand-sub">⚡ GD Goiás • Conversor de UC</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            """
+            <div class="eqtl-brand">
+                <div class="eqtl-brand-top">GRUPO</div>
+                <div class="eqtl-brand-name">equatorial</div>
+                <div class="eqtl-brand-sub">⚡ GD Goiás • Conversor de UC</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     if erro_base:
         st.error(erro_base)
@@ -374,25 +571,21 @@ with st.sidebar:
         st.markdown(
             f"""
             <div class="sidebar-status">
-                <div class="sidebar-status-label">● BASE ATIVA</div>
+                <div class="sidebar-status-label">
+                    <span class="status-dot"></span> BASE ATIVA
+                </div>
                 <div class="sidebar-status-value">{total_fmt}</div>
-                <div class="sidebar-status-sub">UCs ANEEL carregadas<br>Fonte: <b>{info_origem}</b></div>
+                <div class="sidebar-status-sub">UCs ANEEL carregadas</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-    if st.button("↻ Recarregar base", use_container_width=True):
-        st.cache_resource.clear()
-        st.rerun()
-
-    st.markdown("<div style='height: 1.5rem;'></div>", unsafe_allow_html=True)
     st.markdown(
-        """
-        <div style="font-size: 0.78rem; color: #9FB8D2; line-height: 1.5;">
-            <b>Formato de saída:</b><br>
-            <code>UC_15_DIGITOS;PERCENTUAL</code><br>
-            Separador ponto e vírgula e 2 casas decimais.
+        f"""
+        <div class="sidebar-incentivo">
+            <div class="sidebar-incentivo-titulo">✨ Mensagem do dia</div>
+            “{st.session_state.mensagem_incentivo}”
         </div>
         """,
         unsafe_allow_html=True,
@@ -409,13 +602,16 @@ with st.sidebar:
         st.caption("Idealizado por Naelsen Pinho do Nascimento • 2026 PROMAX")
 
 
-# --- Cabeçalho Principal ---
+# --- Cabeçalho Hero ---
 st.markdown(
     """
     <div class="hero-card">
-        <div class="hero-badge">Validação & Formatação</div>
-        <h1 class="hero-title">Processar Rateio de UCs</h1>
-        <p class="hero-subtitle">Cole a lista de Unidades Consumidoras e percentuais para validar na base ANEEL e gerar os arquivos CSV e TXT padronizados.</p>
+        <div class="hero-orb-gold"></div>
+        <div class="hero-pill-green"></div>
+        <div class="hero-pill-blue"></div>
+        <div class="hero-badge">Nosso Jeito • GD Goiás</div>
+        <h1 class="hero-title">Conversor & Validador de Rateio</h1>
+        <p class="hero-subtitle">Valide UCs antigas e novas na base ANEEL com agilidade e gere arquivos CSV e TXT prontos para o sistema.</p>
     </div>
     """,
     unsafe_allow_html=True,
@@ -424,44 +620,74 @@ st.markdown(
 if erro_base:
     st.stop()
 
-# --- Área de Entrada ---
-conteudo_input = st.text_area(
-    "Lista de entrada (UC e Percentual):",
-    key="texto_entrada",
-    height=300,
-    placeholder="Exemplo:\n12345678 50,00\n98765432 50,00",
-)
+# --- Abas de Entrada ---
+aba_colar, aba_arquivo = st.tabs(["📝 Colar Lista", "📂 Enviar Arquivo (.txt / .csv)"])
 
-linhas_validas = [l for l in conteudo_input.split("\n") if l.strip()] if conteudo_input.strip() else []
+conteudo_para_processar = None
+disparou_validacao = False
 
-col_info, col_btn1, col_btn2 = st.columns([2, 2.2, 1.2])
-with col_info:
-    st.markdown(
-        f"<div style='padding-top:10px; font-size:0.9rem; color:#64748B;'><b>{len(linhas_validas)}</b> linha{'s' if len(linhas_validas) != 1 else ''} inserida{'s' if len(linhas_validas) != 1 else ''}</div>",
-        unsafe_allow_html=True,
+with aba_colar:
+    with st.form("form_colar", clear_on_submit=False):
+        texto = st.text_area(
+            "Cole as UCs e percentuais (um registro por linha):",
+            value=st.session_state.texto_entrada,
+            height=260,
+            placeholder="Exemplo:\n12345678 50,00\n98765432 50,00",
+        )
+        c_sub1, c_sub2 = st.columns([3, 1])
+        with c_sub1:
+            enviar_colar = st.form_submit_button("✔ Validar e gerar arquivos", use_container_width=True)
+        with c_sub2:
+            limpar_colar = st.form_submit_button("🗑 Limpar", use_container_width=True)
+
+        if limpar_colar:
+            limpar_tudo()
+            st.rerun()
+        elif enviar_colar:
+            st.session_state.texto_entrada = texto
+            conteudo_para_processar = texto
+            disparou_validacao = True
+
+with aba_arquivo:
+    arquivo_upload = st.file_uploader(
+        "Selecione um arquivo .txt ou .csv contendo UC e percentual:",
+        type=["txt", "csv"],
     )
-with col_btn1:
-    btn_validar = st.button("✔ Validar e gerar arquivos", type="primary", use_container_width=True)
-with col_btn2:
-    st.button("🗑 Limpar", on_click=limpar_entrada, use_container_width=True)
+    if arquivo_upload is not None:
+        if st.button("✔ Validar arquivo enviado", type="primary", use_container_width=True):
+            try:
+                conteudo_para_processar = arquivo_upload.read().decode("utf-8-sig")
+            except UnicodeDecodeError:
+                arquivo_upload.seek(0)
+                conteudo_para_processar = arquivo_upload.read().decode("latin-1")
+            conteudo_para_processar = conteudo_para_processar.replace(";", " ")
+            disparou_validacao = True
 
-# --- Processamento (salva no session_state para não sumir ao baixar) ---
-if btn_validar:
-    if not conteudo_input.strip():
+# --- Processamento ---
+if disparou_validacao:
+    if not conteudo_para_processar or not conteudo_para_processar.strip():
         st.session_state.resultado_validacao = None
-        st.warning("Por favor, insira ou cole os dados para processar.")
+        st.warning("Por favor, insira ou envie os dados para processar.")
     else:
-        dados, erros, soma_pct, houve_pct = processar_texto(conteudo_input, df_base)
+        t0 = time.perf_counter()
+        dados, erros, soma_pct, houve_pct = processar_texto(conteudo_para_processar, df_base)
+        tempo_exec = time.perf_counter() - t0
+
         st.session_state.resultado_validacao = {
             "dados": dados,
             "erros": erros,
             "soma_pct": soma_pct,
             "houve_pct": houve_pct,
+            "tempo_exec": tempo_exec,
             "timestamp": datetime.now().strftime("%Y%m%d_%H%M%S"),
             "data_hora_log": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
         }
+        if erros:
+            st.toast(f"Atenção: {len(erros)} erro(s) encontrado(s).", icon="⚠️")
+        else:
+            st.toast(f"Sucesso! {len(dados)} UCs validadas em {tempo_exec:.2f}s.", icon="✅")
 
-# --- Exibição dos Resultados (persistente após download) ---
+# --- Exibição Persistente dos Resultados ---
 resultado = st.session_state.resultado_validacao
 
 if resultado is not None:
@@ -469,14 +695,16 @@ if resultado is not None:
     erros = resultado["erros"]
     soma_pct = resultado["soma_pct"]
     houve_pct = resultado["houve_pct"]
+    tempo_exec = resultado["tempo_exec"]
     nome_padrao = f"rateio_convertido_{resultado['timestamp']}"
 
     st.markdown("---")
 
     if erros:
-        c1, c2 = st.columns(2)
+        c1, c2, c3 = st.columns(3)
         c1.metric("Registros Válidos", len(dados))
         c2.metric("Erros Encontrados", len(erros))
+        c3.metric("Tempo", f"{tempo_exec:.2f}s")
 
         st.error(
             f"O processamento foi interrompido! Foram identificadas **{len(erros)}** "
@@ -503,10 +731,15 @@ if resultado is not None:
     elif not dados:
         st.error("Nenhum dado válido foi encontrado.")
     else:
-        m1, m2, m3 = st.columns(3)
+        m1, m2, m3, m4 = st.columns(4)
         m1.metric("UCs Validadas", f"{len(dados):,}".replace(",", "."))
-        m2.metric("Soma dos Percentuais", f"{soma_pct:.2f}%".replace(".", ","))
+        m2.metric("Soma Percentuais", f"{soma_pct:.2f}%".replace(".", ","))
         m3.metric("Status", "Pronto" if (not houve_pct or round(soma_pct, 2) == 100.00) else "Atenção")
+        m4.metric("Tempo", f"{tempo_exec:.2f}s")
+
+        if houve_pct:
+            progresso = max(0.0, min(soma_pct / 100.0, 1.0))
+            st.progress(progresso, text=f"Fechamento do rateio: {soma_pct:.2f}% de 100,00%".replace(".", ","))
 
         if len(dados) > 3000:
             st.warning(f"Atenção: você inseriu **{len(dados)}** linhas (limite recomendado: 3.000).")
@@ -517,10 +750,6 @@ if resultado is not None:
             )
         else:
             st.success(f"Tudo certo! **{len(dados)}** registros validados e prontos para download.")
-
-        df_saida = pd.DataFrame(dados, columns=["UC_ANEEL", "PERCENTUAL"])
-        with st.expander("👁 Visualizar prévia dos dados gerados"):
-            st.dataframe(df_saida, use_container_width=True, hide_index=True)
 
         conteudo_final = "\n".join(f"{uc};{pct}" for uc, pct in dados) + "\n"
 
@@ -541,3 +770,10 @@ if resultado is not None:
                 mime="text/plain",
                 use_container_width=True,
             )
+
+        with st.expander("👁 Prévia em tabela"):
+            df_saida = pd.DataFrame(dados, columns=["UC_ANEEL", "PERCENTUAL"])
+            st.dataframe(df_saida, use_container_width=True, hide_index=True)
+
+        with st.expander("📋 Copiar resultado em 1 clique"):
+            st.code(conteudo_final, language="text")
