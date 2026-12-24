@@ -7,10 +7,16 @@ import base64
 import random
 from datetime import datetime
 
+# --- Arquivos de Identidade Visual ---
+ARQUIVO_FAVICON = "favicon_equatorial.png"
+ARQUIVO_LOGO = "logo_equatorial.png"
+ARQUIVO_PARQUET = "base_mapeamento.parquet"
+ARQUIVO_CSV = "base_mapeamento.csv"
+
 # --- Configuração da Página ---
 st.set_page_config(
-    page_title="Conversor de UC – Grupo Equatorial | GD Goiás",
-    page_icon="⚡",
+    page_title="Rateio Fácil – Grupo Equatorial | GD Goiás",
+    page_icon=ARQUIVO_FAVICON if os.path.exists(ARQUIVO_FAVICON) else "⚡",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -317,7 +323,6 @@ st.markdown(
             padding: 6px 16px !important;
         }
 
-        /* Esconde barra superior/rodapé padrão */
         footer {visibility: hidden;}
         #MainMenu {visibility: hidden;}
         header[data-testid="stHeader"] {background: transparent;}
@@ -329,11 +334,7 @@ st.markdown(
 # --- Pré-compilação de Regex ---
 PADRAO_NAO_DIGITOS = re.compile(r"\D")
 PADRAO_ESPACOS = re.compile(r"\s+")
-PADRAO_FLOAT_PONTO = re.compile(r"^\d+\.\d+$")
-
-ARQUIVO_PARQUET = "base_mapeamento.parquet"
-ARQUIVO_CSV = "base_mapeamento.csv"
-ARQUIVO_LOGO = "logo_equatorial.png"
+PADRAO_PERCENTUAL = re.compile(r"^\d{1,3}([.,]\d+)?%?$")
 
 MENSAGENS_INCENTIVO = [
     "Nosso jeito é ter atitude para transformar o futuro. Ótimo trabalho hoje!",
@@ -345,7 +346,7 @@ MENSAGENS_INCENTIVO = [
 ]
 
 
-def carregar_logo_base64(caminho: str):
+def carregar_imagem_base64(caminho: str):
     if os.path.exists(caminho):
         with open(caminho, "rb") as f:
             return base64.b64encode(f.read()).decode("utf-8")
@@ -435,6 +436,66 @@ def carregar_base_mapeamento():
         return None, None, f"Erro ao ler a base: {e}"
 
 
+def extrair_formulario_excel(arquivo_upload):
+    """
+    Lê automaticamente o 'Formulário de Solicitação de Rateio Equatorial' (.xlsx / .xls).
+    Procura a aba 'Lista de Rateio' (ou a primeira aba que contenha 'Unidade Consumidora')
+    e extrai as colunas 'Unidade Consumidora' e '% do Excedente' em formato texto 'UC PCT'.
+    """
+    xls = pd.ExcelFile(arquivo_upload)
+    aba_alvo = "Lista de Rateio" if "Lista de Rateio" in xls.sheet_names else xls.sheet_names[0]
+    df_raw = pd.read_excel(xls, sheet_name=aba_alvo, header=None)
+
+    linha_cabecalho = None
+    col_uc = None
+    col_pct = None
+
+    for i, row in df_raw.iterrows():
+        for j, val in enumerate(row):
+            if pd.isna(val):
+                continue
+            txt = str(val).strip().lower()
+            if txt == "unidade consumidora":
+                linha_cabecalho = i
+                col_uc = j
+            elif linha_cabecalho == i and ("excedente" in txt or "%" in txt or "percent" in txt):
+                col_pct = j
+        if linha_cabecalho is not None and col_uc is not None and col_pct is not None:
+            break
+
+    # Fallback para o layout padrão conhecido (C=2, E=4, cabeçalho na linha 10 -> índice 9)
+    if linha_cabecalho is None:
+        linha_cabecalho, col_uc, col_pct = 9, 2, 4
+
+    linhas_extraidas = []
+    for i in range(linha_cabecalho + 1, len(df_raw)):
+        uc_val = df_raw.iat[i, col_uc] if col_uc < df_raw.shape[1] else None
+        pct_val = df_raw.iat[i, col_pct] if col_pct < df_raw.shape[1] else None
+
+        if pd.isna(uc_val) or str(uc_val).strip() == "":
+            continue
+
+        # Já limpa a UC para apenas dígitos (evita vírgulas/pontos/traços)
+        uc_limpa = PADRAO_NAO_DIGITOS.sub("", str(uc_val).strip())
+        if not uc_limpa:
+            continue
+
+        pct_float = 0.0
+        if pd.notna(pct_val) and str(pct_val).strip() != "":
+            pct_s = str(pct_val).strip().replace("%", "").replace(",", ".")
+            try:
+                pct_float = float(pct_s)
+                # No formulário Excel, 4% vem armazenado como 0.04
+                if 0 < pct_float <= 1.0 and "%" not in str(pct_val):
+                    pct_float *= 100.0
+            except ValueError:
+                pct_float = 0.0
+
+        linhas_extraidas.append(f"{uc_limpa} {pct_float:.2f}".replace(".", ","))
+
+    return "\n".join(linhas_extraidas)
+
+
 def processar_texto(conteudo: str, df_base: pd.DataFrame):
     linhas = conteudo.split("\n")
     itens_parsed = []
@@ -442,7 +503,7 @@ def processar_texto(conteudo: str, df_base: pd.DataFrame):
 
     nao_digitos_sub = PADRAO_NAO_DIGITOS.sub
     espacos_split = PADRAO_ESPACOS.split
-    float_ponto_match = PADRAO_FLOAT_PONTO.match
+    pct_match = PADRAO_PERCENTUAL.match
 
     for idx, linha in enumerate(linhas, start=1):
         linha_limpa = linha.strip()
@@ -455,19 +516,21 @@ def processar_texto(conteudo: str, df_base: pd.DataFrame):
         uc_encontrada = False
 
         for parte in partes[:2]:
-            if (
-                "," in parte
-                or float_ponto_match(parte)
-                or (parte.isdigit() and len(parte) <= 3 and int(parte) <= 100)
-            ):
+            # Se casa com formato de percentual (ex.: 4,00 | 1.5 | 50 | 100%), é percentual.
+            # Qualquer valor com vírgulas de milhar ou hífen (ex.: 1,394,898,012-44) é tratado como UC.
+            if pct_match(parte):
                 try:
-                    percentual_float = float(parte.replace(",", "."))
+                    valor = float(parte.replace("%", "").replace(",", "."))
+                    if valor <= 100.0:
+                        percentual_float = valor
+                        continue
                 except ValueError:
-                    percentual_float = 0.0
-            else:
-                uc_crua = nao_digitos_sub("", parte)
-                if uc_crua:
-                    uc_encontrada = True
+                    pass
+
+            candidato_uc = nao_digitos_sub("", parte)
+            if candidato_uc:
+                uc_crua = candidato_uc
+                uc_encontrada = True
 
         if not uc_encontrada and list(filter(None, partes)):
             relatorio_erros.append(
@@ -524,7 +587,7 @@ def processar_texto(conteudo: str, df_base: pd.DataFrame):
 
 # --- Carregamento da Base e Logo ---
 df_base, total_ucs, erro_base = carregar_base_mapeamento()
-logo_b64 = carregar_logo_base64(ARQUIVO_LOGO)
+logo_b64 = carregar_imagem_base64(ARQUIVO_LOGO)
 
 # --- Estado Persistente ---
 if "texto_entrada" not in st.session_state:
@@ -547,7 +610,7 @@ with st.sidebar:
             f"""
             <div class="eqtl-brand">
                 <img class="eqtl-brand-img" src="data:image/png;base64,{logo_b64}" alt="Grupo Equatorial">
-                <div class="eqtl-brand-sub">⚡ GD Goiás • Conversor de UC</div>
+                <div class="eqtl-brand-sub">⚡ GD Goiás • Rateio Fácil</div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -558,7 +621,7 @@ with st.sidebar:
             <div class="eqtl-brand">
                 <div class="eqtl-brand-top">GRUPO</div>
                 <div class="eqtl-brand-name">equatorial</div>
-                <div class="eqtl-brand-sub">⚡ GD Goiás • Conversor de UC</div>
+                <div class="eqtl-brand-sub">⚡ GD Goiás • Rateio Fácil</div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -599,7 +662,7 @@ with st.sidebar:
             unsafe_allow_html=True,
         )
     else:
-        st.caption("Idealizado por Naelsen Pinho do Nascimento • 2026 PROMAX")
+        st.caption(f"Idealizado por Naelsen Pinho do Nascimento • {agora.year}")
 
 
 # --- Cabeçalho Hero ---
@@ -610,8 +673,8 @@ st.markdown(
         <div class="hero-pill-green"></div>
         <div class="hero-pill-blue"></div>
         <div class="hero-badge">Nosso Jeito • GD Goiás</div>
-        <h1 class="hero-title">Conversor & Validador de Rateio</h1>
-        <p class="hero-subtitle">Valide UCs antigas e novas na base ANEEL com agilidade e gere arquivos CSV e TXT prontos para o sistema.</p>
+        <h1 class="hero-title">Rateio Fácil</h1>
+        <p class="hero-subtitle">Envie o formulário de solicitação ou cole a lista de UCs para validar na base ANEEL e gerar os arquivos CSV e TXT prontos em segundos.</p>
     </div>
     """,
     unsafe_allow_html=True,
@@ -621,7 +684,7 @@ if erro_base:
     st.stop()
 
 # --- Abas de Entrada ---
-aba_colar, aba_arquivo = st.tabs(["📝 Colar Lista", "📂 Enviar Arquivo (.txt / .csv)"])
+aba_colar, aba_arquivo = st.tabs(["📝 Colar Lista", "📂 Enviar Formulário - Padrão Equatorial"])
 
 conteudo_para_processar = None
 disparou_validacao = False
@@ -649,25 +712,33 @@ with aba_colar:
             disparou_validacao = True
 
 with aba_arquivo:
+    st.info("ℹ️ Este modo está em fase de testes — confira os dados gerados antes de enviar ao sistema.", icon="🧪")
     arquivo_upload = st.file_uploader(
-        "Selecione um arquivo .txt ou .csv contendo UC e percentual:",
-        type=["txt", "csv"],
+        "Anexe o Formulário de Solicitação de Rateio (.xlsx, .xls) ou arquivo .csv / .txt:",
+        type=["xlsx", "xls", "csv", "txt"],
     )
     if arquivo_upload is not None:
-        if st.button("✔ Validar arquivo enviado", type="primary", use_container_width=True):
+        if st.button("✔ Ler formulário, validar e gerar arquivos", type="primary", use_container_width=True):
+            nome_arq = arquivo_upload.name.lower()
             try:
-                conteudo_para_processar = arquivo_upload.read().decode("utf-8-sig")
-            except UnicodeDecodeError:
-                arquivo_upload.seek(0)
-                conteudo_para_processar = arquivo_upload.read().decode("latin-1")
-            conteudo_para_processar = conteudo_para_processar.replace(";", " ")
-            disparou_validacao = True
+                if nome_arq.endswith((".xlsx", ".xls")):
+                    conteudo_para_processar = extrair_formulario_excel(arquivo_upload)
+                else:
+                    try:
+                        conteudo_para_processar = arquivo_upload.read().decode("utf-8-sig")
+                    except UnicodeDecodeError:
+                        arquivo_upload.seek(0)
+                        conteudo_para_processar = arquivo_upload.read().decode("latin-1")
+                    conteudo_para_processar = conteudo_para_processar.replace(";", " ")
+                disparou_validacao = True
+            except Exception as e:
+                st.error(f"Não foi possível ler o arquivo enviado: {e}")
 
 # --- Processamento ---
 if disparou_validacao:
     if not conteudo_para_processar or not conteudo_para_processar.strip():
         st.session_state.resultado_validacao = None
-        st.warning("Por favor, insira ou envie os dados para processar.")
+        st.warning("Nenhuma Unidade Consumidora válida foi encontrada na entrada.")
     else:
         t0 = time.perf_counter()
         dados, erros, soma_pct, houve_pct = processar_texto(conteudo_para_processar, df_base)
@@ -704,7 +775,7 @@ if resultado is not None:
         c1, c2, c3 = st.columns(3)
         c1.metric("Registros Válidos", len(dados))
         c2.metric("Erros Encontrados", len(erros))
-        c3.metric("Tempo", f"{tempo_exec:.2f}s")
+        c3.metric("Status", "Corrigir")
 
         st.error(
             f"O processamento foi interrompido! Foram identificadas **{len(erros)}** "
@@ -731,11 +802,14 @@ if resultado is not None:
     elif not dados:
         st.error("Nenhum dado válido foi encontrado.")
     else:
+        saldo_pct = round(soma_pct - 100.0, 2)
+        saldo_str = f"{saldo_pct:+.2f}%".replace(".", ",") if (houve_pct and saldo_pct != 0) else "0,00%"
+
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("UCs Validadas", f"{len(dados):,}".replace(",", "."))
         m2.metric("Soma Percentuais", f"{soma_pct:.2f}%".replace(".", ","))
         m3.metric("Status", "Pronto" if (not houve_pct or round(soma_pct, 2) == 100.00) else "Atenção")
-        m4.metric("Tempo", f"{tempo_exec:.2f}s")
+        m4.metric("Saldo p/ 100%", saldo_str if houve_pct else "—")
 
         if houve_pct:
             progresso = max(0.0, min(soma_pct / 100.0, 1.0))
