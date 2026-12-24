@@ -468,7 +468,7 @@ def extrair_formulario_excel(arquivo_upload):
     """
     Lê automaticamente o 'Formulário de Solicitação de Rateio Equatorial' (.xlsx / .xls).
     Procura a aba 'Lista de Rateio' (ou a primeira aba que contenha 'Unidade Consumidora')
-    e extrai as colunas 'Unidade Consumidora' e '% do Excedente' em formato texto 'UC PCT'.
+    e retorna (texto_extraido, linhas_excel) preservando o número real de cada linha no Excel.
     """
     xls = pd.ExcelFile(arquivo_upload)
     aba_alvo = "Lista de Rateio" if "Lista de Rateio" in xls.sheet_names else xls.sheet_names[0]
@@ -499,6 +499,7 @@ def extrair_formulario_excel(arquivo_upload):
         col_pct = col_uc + 2 if (col_uc + 2) < df_raw.shape[1] else (col_uc + 1)
 
     linhas_extraidas = []
+    linhas_excel = []
     for i in range(linha_cabecalho + 1, len(df_raw)):
         uc_val = df_raw.iat[i, col_uc] if (col_uc is not None and col_uc < df_raw.shape[1]) else None
         pct_val = df_raw.iat[i, col_pct] if (col_pct is not None and col_pct < df_raw.shape[1]) else None
@@ -523,11 +524,12 @@ def extrair_formulario_excel(arquivo_upload):
                 pct_float = 0.0
 
         linhas_extraidas.append(f"{uc_limpa} {pct_float:.2f}".replace(".", ","))
+        linhas_excel.append(i + 1)  # Número real da linha no Excel (base 1)
 
-    return "\n".join(linhas_extraidas)
+    return "\n".join(linhas_extraidas), linhas_excel
 
 
-def processar_texto(conteudo: str, df_base: pd.DataFrame):
+def processar_texto(conteudo: str, df_base: pd.DataFrame, linhas_origem=None):
     linhas = conteudo.split("\n")
     itens_parsed = []
     relatorio_erros = []
@@ -536,7 +538,12 @@ def processar_texto(conteudo: str, df_base: pd.DataFrame):
     espacos_split = PADRAO_ESPACOS.split
     pct_match = PADRAO_PERCENTUAL.match
 
-    for idx, linha in enumerate(linhas, start=1):
+    for pos, linha in enumerate(linhas):
+        idx = (
+            linhas_origem[pos]
+            if (linhas_origem is not None and pos < len(linhas_origem))
+            else (pos + 1)
+        )
         linha_limpa = linha.strip()
         if not linha_limpa:
             continue
@@ -742,6 +749,8 @@ if erro_base:
 aba_colar, aba_arquivo = st.tabs(["📝 Colar Lista", "📂 Enviar Formulário - Padrão Equatorial"])
 
 conteudo_para_processar = None
+linhas_origem = None
+origem_label = "Lista Colada"
 disparou_validacao = False
 
 with aba_colar:
@@ -764,6 +773,8 @@ with aba_colar:
         elif enviar_colar:
             st.session_state.texto_entrada = texto
             conteudo_para_processar = texto
+            linhas_origem = None
+            origem_label = "Lista Colada"
             disparou_validacao = True
 
 with aba_arquivo:
@@ -778,7 +789,8 @@ with aba_arquivo:
             try:
                 with st.spinner(random.choice(MENSAGENS_SPINNER)):
                     if nome_arq.endswith((".xlsx", ".xls")):
-                        conteudo_para_processar = extrair_formulario_excel(arquivo_upload)
+                        conteudo_para_processar, linhas_origem = extrair_formulario_excel(arquivo_upload)
+                        origem_label = "Excel"
                     else:
                         try:
                             conteudo_para_processar = arquivo_upload.read().decode("utf-8-sig")
@@ -786,6 +798,8 @@ with aba_arquivo:
                             arquivo_upload.seek(0)
                             conteudo_para_processar = arquivo_upload.read().decode("latin-1")
                         conteudo_para_processar = conteudo_para_processar.replace(";", " ")
+                        linhas_origem = None
+                        origem_label = "Arquivo"
                 disparou_validacao = True
             except Exception as e:
                 st.error(f"Não foi possível ler o arquivo enviado: {e}")
@@ -798,7 +812,9 @@ if disparou_validacao:
     else:
         with st.spinner(random.choice(MENSAGENS_SPINNER)):
             t0 = time.perf_counter()
-            dados, erros, soma_pct, houve_pct = processar_texto(conteudo_para_processar, df_base)
+            dados, erros, soma_pct, houve_pct = processar_texto(
+                conteudo_para_processar, df_base, linhas_origem=linhas_origem
+            )
             tempo_exec = time.perf_counter() - t0
 
         st.session_state.resultado_validacao = {
@@ -807,6 +823,7 @@ if disparou_validacao:
             "soma_pct": soma_pct,
             "houve_pct": houve_pct,
             "tempo_exec": tempo_exec,
+            "origem_label": origem_label,
             "timestamp": datetime.now().strftime("%Y%m%d_%H%M%S"),
             "data_hora_log": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
         }
@@ -837,6 +854,7 @@ if resultado is not None:
     soma_pct = resultado["soma_pct"]
     houve_pct = resultado["houve_pct"]
     tempo_exec = resultado["tempo_exec"]
+    origem_lbl = resultado.get("origem_label", "Lista Colada")
     nome_padrao = f"rateio_convertido_{resultado['timestamp']}"
 
     st.markdown("---")
@@ -855,16 +873,19 @@ if resultado is not None:
             else f"O processamento foi interrompido! Foram identificadas **{len(erros)}** "
             "Unidades Consumidoras que não constam na base de dados."
         )
-        st.dataframe(pd.DataFrame(erros), use_container_width=True, hide_index=True)
+
+        nome_col_linha = "Linha do Excel" if origem_lbl == "Excel" else "Linha"
+        df_erros = pd.DataFrame(erros).rename(columns={"Linha": nome_col_linha})
+        st.dataframe(df_erros, use_container_width=True, hide_index=True)
 
         linhas_log = [
-            f"=== RELATORIO DE ERROS DE PLANILHA - {resultado['data_hora_log']} ===",
+            f"=== RELATORIO DE ERROS ({origem_lbl.upper()}) - {resultado['data_hora_log']} ===",
             "O arquivo final NAO foi gerado porque os seguintes dados precisam de revisao:\n",
-            f"{'LINHA':<7} | {'CONTEUDO ORIGINAL':<40} | MOTIVO DO PROBLEMA",
-            "-" * 100,
+            f"{nome_col_linha.upper():<15} | {'CONTEUDO ORIGINAL':<40} | MOTIVO DO PROBLEMA",
+            "-" * 110,
         ]
         for e in erros:
-            linhas_log.append(f"Linha {e['Linha']:<2} | {e['Conteúdo Original']:<40} | {e['Motivo']}")
+            linhas_log.append(f"Linha {e['Linha']:<9} | {e['Conteúdo Original']:<40} | {e['Motivo']}")
 
         st.download_button(
             label="📥 Baixar relatório de erros (erros_validacao.txt)",
