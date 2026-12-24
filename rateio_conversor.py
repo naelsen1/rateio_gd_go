@@ -390,10 +390,10 @@ def obter_mensagem_data_especial(agora: datetime):
     dia, mes, ano = agora.day, agora.month, agora.year
     if (dia, mes) in [(24, 12), (25, 12)]:
         return "🎄 Boas festas! Feliz Natal, time GD!", "neve"
-    if (dia, mes) == (1, 1):
-        return f"🎆 Feliz {ano}! Menos UC inativa neste ano!", None
+    if (dia, mes) in [(31, 12), (1, 1)]:
+        return f"🎆 Feliz {ano if dia == 1 else ano + 1}! Menos UC inativa neste ano!", "baloes"
     if (dia, mes) == (9, 11):
-        return "🎂 Dia especial! Parabéns, Naelsen!", None
+        return "🎂 Dia especial! Parabéns, Naelsen!", "baloes"
     return None, None
 
 
@@ -671,8 +671,8 @@ if "resultado_validacao" not in st.session_state:
     st.session_state.resultado_validacao = None
 if "mensagem_incentivo" not in st.session_state:
     st.session_state.mensagem_incentivo = random.choice(MENSAGENS_INCENTIVO)
-if "efeito_data_exibido" not in st.session_state:
-    st.session_state.efeito_data_exibido = False
+if "contador_sucessos_data" not in st.session_state:
+    st.session_state.contador_sucessos_data = 0
 
 
 def limpar_tudo():
@@ -861,13 +861,20 @@ if disparou_validacao:
             else:
                 st.toast(f"Atenção: {len(erros)} erro(s) encontrado(s).", icon="⚠️")
         else:
-            if efeito_data == "neve" and not st.session_state.efeito_data_exibido:
-                st.snow()
-                st.session_state.efeito_data_exibido = True
-                st.toast(f"Rateio validado no espírito natalino! {len(dados)} UCs em {tempo_exec:.2f}s.", icon="🎄")
-            elif houve_pct and round(soma_pct, 2) == 100.00 and len(dados) >= 50:
-                st.balloons()
-                st.toast(f"Golaço! {len(dados)} UCs fecharam em 100,00% de primeira!", icon="🎉")
+            fechou_certo = (not houve_pct) or (round(soma_pct, 2) == 100.00)
+            if efeito_data and fechou_certo:
+                st.session_state.contador_sucessos_data += 1
+                disparar_efeito = ((st.session_state.contador_sucessos_data - 1) % 4 == 0)
+
+                if disparar_efeito:
+                    if efeito_data == "neve":
+                        st.snow()
+                        st.toast(f"Rateio validado no espírito natalino! {len(dados)} UCs em {tempo_exec:.2f}s.", icon="🎄")
+                    elif efeito_data == "baloes":
+                        st.balloons()
+                        st.toast(f"Sucesso comemorativo! {len(dados)} UCs em {tempo_exec:.2f}s.", icon="🎉")
+                else:
+                    st.toast(f"Sucesso! {len(dados)} UCs validadas em {tempo_exec:.2f}s.", icon="✅")
             else:
                 st.toast(f"Sucesso! {len(dados)} UCs validadas em {tempo_exec:.2f}s.", icon="✅")
 
