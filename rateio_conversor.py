@@ -167,6 +167,15 @@ st.markdown(
             margin-bottom: 5px;
         }
 
+        /* Pequeno rodapé comemorativo */
+        .sidebar-data-especial {
+            margin-top: 8px;
+            font-size: 0.78rem;
+            color: #FDE68A;
+            font-weight: 600;
+            line-height: 1.4;
+        }
+
         /* Cabeçalho Hero inspirado no "Nosso Jeito" */
         .hero-card {
             position: relative;
@@ -344,6 +353,25 @@ MENSAGENS_INCENTIVO = [
     "Você está fazendo a diferença. Seguimos juntos, com energia e propósito!",
     "Menos retrabalho, mais inteligência e tempo livre para o que importa.",
 ]
+
+MENSAGENS_SPINNER = [
+    "Decifrando a planilha...",
+    "Conferindo UC por UC na lupa...",
+    "Vendo se esse rateio fecha em 100% mesmo...",
+    "Respirando fundo e validando na base ANEEL...",
+    "Traduzindo UC antiga pra ANEEL...",
+]
+
+
+def obter_mensagem_data_especial(agora: datetime):
+    dia, mes, ano = agora.day, agora.month, agora.year
+    if (dia, mes) in [(24, 12), (25, 12)]:
+        return "🎄 Boas festas! Feliz Natal, time GD!", "neve"
+    if (dia, mes) == (1, 1):
+        return f"🎆 Feliz {ano}! Menos UC inativa neste ano!", None
+    if (dia, mes) == (9, 11):
+        return "🎂 Dia especial! Parabéns, Naelsen!", None
+    return None, None
 
 
 def carregar_imagem_base64(caminho: str):
@@ -562,6 +590,7 @@ def processar_texto(conteudo: str, df_base: pd.DataFrame):
     dados_processados = []
     soma_percentuais = 0.0
     houve_percentual = False
+    ucs_vistas = {}  # Guarda {uc_final_15_digitos: primeira_linha}
 
     for idx, linha_limpa, uc_crua, uc_num, percentual_float in itens_parsed:
         if uc_num in mapa_antiga_local:
@@ -577,6 +606,19 @@ def processar_texto(conteudo: str, df_base: pd.DataFrame):
                 }
             )
             continue
+
+        # Verificação de UC duplicada (já após converter antiga -> nova)
+        if uc_final in ucs_vistas:
+            linha_orig = ucs_vistas[uc_final]
+            relatorio_erros.append(
+                {
+                    "Linha": idx,
+                    "Conteúdo Original": linha_limpa,
+                    "Motivo": f"UC DUPLICADA (mesma UC ANEEL {uc_final} já apareceu na linha {linha_orig}).",
+                }
+            )
+            continue
+        ucs_vistas[uc_final] = idx
 
         percentual_str = f"{percentual_float:.2f}".replace(".", ",")
         dados_processados.append((uc_final, percentual_str))
@@ -599,12 +641,18 @@ if "resultado_validacao" not in st.session_state:
     st.session_state.resultado_validacao = None
 if "mensagem_incentivo" not in st.session_state:
     st.session_state.mensagem_incentivo = random.choice(MENSAGENS_INCENTIVO)
+if "efeito_data_exibido" not in st.session_state:
+    st.session_state.efeito_data_exibido = False
 
 
 def limpar_tudo():
     st.session_state.texto_entrada = ""
     st.session_state.resultado_validacao = None
 
+
+# --- Data e Easter Egg Comemorativo ---
+agora = datetime.now()
+msg_data_especial, efeito_data = obter_mensagem_data_especial(agora)
 
 # --- Barra Lateral ---
 with st.sidebar:
@@ -658,7 +706,6 @@ with st.sidebar:
     )
 
     st.divider()
-    agora = datetime.now()
     if agora.weekday() == 4 and agora.hour >= 8:
         st.markdown(
             "<div style='color:#FF85C0; font-weight:700; font-size:0.85rem;'>Sexta Feita, 8:00... quem fez... fez...</div>",
@@ -667,6 +714,11 @@ with st.sidebar:
     else:
         st.caption(f"Idealizado por Naelsen Pinho do Nascimento • {agora.year}")
 
+    if msg_data_especial:
+        st.markdown(
+            f"<div class='sidebar-data-especial'>{msg_data_especial}</div>",
+            unsafe_allow_html=True,
+        )
 
 # --- Cabeçalho Hero ---
 st.markdown(
@@ -724,15 +776,16 @@ with aba_arquivo:
         if st.button("✔ Ler formulário, validar e gerar arquivos", type="primary", use_container_width=True):
             nome_arq = arquivo_upload.name.lower()
             try:
-                if nome_arq.endswith((".xlsx", ".xls")):
-                    conteudo_para_processar = extrair_formulario_excel(arquivo_upload)
-                else:
-                    try:
-                        conteudo_para_processar = arquivo_upload.read().decode("utf-8-sig")
-                    except UnicodeDecodeError:
-                        arquivo_upload.seek(0)
-                        conteudo_para_processar = arquivo_upload.read().decode("latin-1")
-                    conteudo_para_processar = conteudo_para_processar.replace(";", " ")
+                with st.spinner(random.choice(MENSAGENS_SPINNER)):
+                    if nome_arq.endswith((".xlsx", ".xls")):
+                        conteudo_para_processar = extrair_formulario_excel(arquivo_upload)
+                    else:
+                        try:
+                            conteudo_para_processar = arquivo_upload.read().decode("utf-8-sig")
+                        except UnicodeDecodeError:
+                            arquivo_upload.seek(0)
+                            conteudo_para_processar = arquivo_upload.read().decode("latin-1")
+                        conteudo_para_processar = conteudo_para_processar.replace(";", " ")
                 disparou_validacao = True
             except Exception as e:
                 st.error(f"Não foi possível ler o arquivo enviado: {e}")
@@ -743,9 +796,10 @@ if disparou_validacao:
         st.session_state.resultado_validacao = None
         st.warning("Nenhuma Unidade Consumidora válida foi encontrada na entrada.")
     else:
-        t0 = time.perf_counter()
-        dados, erros, soma_pct, houve_pct = processar_texto(conteudo_para_processar, df_base)
-        tempo_exec = time.perf_counter() - t0
+        with st.spinner(random.choice(MENSAGENS_SPINNER)):
+            t0 = time.perf_counter()
+            dados, erros, soma_pct, houve_pct = processar_texto(conteudo_para_processar, df_base)
+            tempo_exec = time.perf_counter() - t0
 
         st.session_state.resultado_validacao = {
             "dados": dados,
@@ -756,10 +810,23 @@ if disparou_validacao:
             "timestamp": datetime.now().strftime("%Y%m%d_%H%M%S"),
             "data_hora_log": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
         }
+
         if erros:
-            st.toast(f"Atenção: {len(erros)} erro(s) encontrado(s).", icon="⚠️")
+            qtd_dup = sum(1 for e in erros if "DUPLICADA" in e["Motivo"])
+            if qtd_dup:
+                st.toast(f"Atenção: {qtd_dup} UC(s) duplicada(s) e {len(erros) - qtd_dup} outro(s) erro(s).", icon="⚠️")
+            else:
+                st.toast(f"Atenção: {len(erros)} erro(s) encontrado(s).", icon="⚠️")
         else:
-            st.toast(f"Sucesso! {len(dados)} UCs validadas em {tempo_exec:.2f}s.", icon="✅")
+            if efeito_data == "neve" and not st.session_state.efeito_data_exibido:
+                st.snow()
+                st.session_state.efeito_data_exibido = True
+                st.toast(f"Rateio validado no espírito natalino! {len(dados)} UCs em {tempo_exec:.2f}s.", icon="🎄")
+            elif houve_pct and round(soma_pct, 2) == 100.00 and len(dados) >= 50:
+                st.balloons()
+                st.toast(f"Golaço! {len(dados)} UCs fecharam em 100,00% de primeira!", icon="🎉")
+            else:
+                st.toast(f"Sucesso! {len(dados)} UCs validadas em {tempo_exec:.2f}s.", icon="✅")
 
 # --- Exibição Persistente dos Resultados ---
 resultado = st.session_state.resultado_validacao
@@ -775,20 +842,24 @@ if resultado is not None:
     st.markdown("---")
 
     if erros:
+        qtd_duplicadas = sum(1 for e in erros if "DUPLICADA" in e["Motivo"])
         c1, c2, c3 = st.columns(3)
         c1.metric("Registros Válidos", len(dados))
-        c2.metric("Erros Encontrados", len(erros))
+        c2.metric("Erros / Duplicadas", f"{len(erros)} ({qtd_duplicadas} dup.)" if qtd_duplicadas else len(erros))
         c3.metric("Status", "Corrigir")
 
         st.error(
-            f"O processamento foi interrompido! Foram identificadas **{len(erros)}** "
+            f"O processamento foi interrompido! Foram identificados **{len(erros)}** problema(s) "
+            f"(incluindo **{qtd_duplicadas}** UC(s) duplicada(s)). Corrija antes de gerar o arquivo final."
+            if qtd_duplicadas
+            else f"O processamento foi interrompido! Foram identificadas **{len(erros)}** "
             "Unidades Consumidoras que não constam na base de dados."
         )
         st.dataframe(pd.DataFrame(erros), use_container_width=True, hide_index=True)
 
         linhas_log = [
             f"=== RELATORIO DE ERROS DE PLANILHA - {resultado['data_hora_log']} ===",
-            "O arquivo final NAO foi gerado porque os seguintes dados nao batem com a planilha:\n",
+            "O arquivo final NAO foi gerado porque os seguintes dados precisam de revisao:\n",
             f"{'LINHA':<7} | {'CONTEUDO ORIGINAL':<40} | MOTIVO DO PROBLEMA",
             "-" * 100,
         ]
@@ -822,9 +893,15 @@ if resultado is not None:
             st.warning(f"Atenção: você inseriu **{len(dados)}** linhas (limite recomendado: 3.000).")
 
         if houve_pct and round(soma_pct, 2) != 100.00:
-            st.warning(
-                f"Atenção! O somatório dos percentuais é de **{round(soma_pct, 2):.2f}%** e **não deu 100%**."
-            )
+            if abs(saldo_pct) == 0.01:
+                st.warning(
+                    f"Quase lá! O somatório deu **{round(soma_pct, 2):.2f}%** — diferença de apenas "
+                    f"**{saldo_str}** (aquele clássico arredondamento do Excel)."
+                )
+            else:
+                st.warning(
+                    f"Atenção! O somatório dos percentuais é de **{round(soma_pct, 2):.2f}%** e **não deu 100%**."
+                )
         else:
             st.success(f"Tudo certo! **{len(dados)}** registros validados e prontos para download.")
 
