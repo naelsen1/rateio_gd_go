@@ -466,11 +466,14 @@ def extrair_formulario_excel(arquivo_upload):
     # Fallback para o layout padrão conhecido (C=2, E=4, cabeçalho na linha 10 -> índice 9)
     if linha_cabecalho is None:
         linha_cabecalho, col_uc, col_pct = 9, 2, 4
+    elif col_pct is None:
+        # Caso a célula de cabeçalho da coluna de porcentagem esteja em branco (ex.: apenas UC e CPF/CNPJ preenchidos)
+        col_pct = col_uc + 2 if (col_uc + 2) < df_raw.shape[1] else (col_uc + 1)
 
     linhas_extraidas = []
     for i in range(linha_cabecalho + 1, len(df_raw)):
-        uc_val = df_raw.iat[i, col_uc] if col_uc < df_raw.shape[1] else None
-        pct_val = df_raw.iat[i, col_pct] if col_pct < df_raw.shape[1] else None
+        uc_val = df_raw.iat[i, col_uc] if (col_uc is not None and col_uc < df_raw.shape[1]) else None
+        pct_val = df_raw.iat[i, col_pct] if (col_pct is not None and col_pct < df_raw.shape[1]) else None
 
         if pd.isna(uc_val) or str(uc_val).strip() == "":
             continue
