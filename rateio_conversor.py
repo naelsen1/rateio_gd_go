@@ -491,7 +491,7 @@ def extrair_formulario_excel(arquivo_upload):
     """
     Lê automaticamente o 'Formulário de Solicitação de Rateio Equatorial' (.xlsx / .xls).
     Procura a aba 'Lista de Rateio' (ou a primeira aba que contenha 'Unidade Consumidora')
-    e retorna (texto_extraido, linhas_excel) preservando o número real de cada linha no Excel.
+    e retorna (texto_extraido, linhas_excel) usando o valor LITERAL informado na coluna de %.
     """
     xls = pd.ExcelFile(arquivo_upload)
     aba_alvo = "Lista de Rateio" if "Lista de Rateio" in xls.sheet_names else xls.sheet_names[0]
@@ -535,14 +535,12 @@ def extrair_formulario_excel(arquivo_upload):
         if not uc_limpa:
             continue
 
+        # Lê o valor literal informado no formulário, sem multiplicar por 100
         pct_float = 0.0
         if pd.notna(pct_val) and str(pct_val).strip() != "":
             pct_s = str(pct_val).strip().replace("%", "").replace(",", ".")
             try:
                 pct_float = float(pct_s)
-                # No formulário Excel, 4% vem armazenado como 0.04
-                if 0 < pct_float <= 1.0 and "%" not in str(pct_val):
-                    pct_float *= 100.0
             except ValueError:
                 pct_float = 0.0
 
