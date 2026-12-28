@@ -489,63 +489,143 @@ def carregar_base_mapeamento():
 
 def extrair_formulario_excel(arquivo_upload):
     """
-    Lê automaticamente o 'Formulário de Solicitação de Rateio Equatorial' (.xlsx / .xls).
-    Procura a aba 'Lista de Rateio' (ou a primeira aba que contenha 'Unidade Consumidora')
-    e retorna (texto_extraido, linhas_excel) usando o valor LITERAL informado na coluna de %.
+    Lê o 'Formulário de Solicitação de Rateio Equatorial' (.xlsx / .xls)
+    respeitando o FORMATO REAL da célula no Excel:
+      - Célula numérica formatada com '%' (ex.: 0.00%): multiplica por 100 (0.0124 -> 1,24)
+      - Célula numérica SEM '%' no formato (General / 0.00): mantém o valor literal (0.05 -> 0,05)
+      - Célula texto (ex.: '4,5%' ou '0%'): remove '%' e mantém o valor literal
+    Retorna (texto_extraido, linhas_excel) preservando o número real de cada linha no Excel.
     """
-    xls = pd.ExcelFile(arquivo_upload)
-    aba_alvo = "Lista de Rateio" if "Lista de Rateio" in xls.sheet_names else xls.sheet_names[0]
-    df_raw = pd.read_excel(xls, sheet_name=aba_alvo, header=None)
-
-    linha_cabecalho = None
-    col_uc = None
-    col_pct = None
-
-    for i, row in df_raw.iterrows():
-        for j, val in enumerate(row):
-            if pd.isna(val):
-                continue
-            txt = str(val).strip().lower()
-            if txt == "unidade consumidora":
-                linha_cabecalho = i
-                col_uc = j
-            elif linha_cabecalho == i and ("excedente" in txt or "%" in txt or "percent" in txt):
-                col_pct = j
-        if linha_cabecalho is not None and col_uc is not None and col_pct is not None:
-            break
-
-    # Fallback para o layout padrão conhecido (C=2, E=4, cabeçalho na linha 10 -> índice 9)
-    if linha_cabecalho is None:
-        linha_cabecalho, col_uc, col_pct = 9, 2, 4
-    elif col_pct is None:
-        # Caso a célula de cabeçalho da coluna de porcentagem esteja em branco (ex.: apenas UC e CPF/CNPJ preenchidos)
-        col_pct = col_uc + 2 if (col_uc + 2) < df_raw.shape[1] else (col_uc + 1)
+    nome_arq = getattr(arquivo_upload, "name", "").lower()
+    eh_xls = nome_arq.endswith(".xls")
+    arquivo_upload.seek(0)
 
     linhas_extraidas = []
     linhas_excel = []
-    for i in range(linha_cabecalho + 1, len(df_raw)):
-        uc_val = df_raw.iat[i, col_uc] if (col_uc is not None and col_uc < df_raw.shape[1]) else None
-        pct_val = df_raw.iat[i, col_pct] if (col_pct is not None and col_pct < df_raw.shape[1]) else None
 
-        if pd.isna(uc_val) or str(uc_val).strip() == "":
-            continue
+    if eh_xls:
+        import xlrd
 
-        # Já limpa a UC para apenas dígitos (evita vírgulas/pontos/traços)
-        uc_limpa = PADRAO_NAO_DIGITOS.sub("", str(uc_val).strip())
-        if not uc_limpa:
-            continue
+        wb = xlrd.open_workbook(file_contents=arquivo_upload.read(), formatting_info=True)
+        ws = wb.sheet_by_name("Lista de Rateio") if "Lista de Rateio" in wb.sheet_names() else wb.sheet_by_index(0)
 
-        # Lê o valor literal informado no formulário, sem multiplicar por 100
-        pct_float = 0.0
-        if pd.notna(pct_val) and str(pct_val).strip() != "":
-            pct_s = str(pct_val).strip().replace("%", "").replace(",", ".")
-            try:
-                pct_float = float(pct_s)
-            except ValueError:
-                pct_float = 0.0
+        linha_cabecalho = None
+        col_uc = None
+        col_pct = None
 
-        linhas_extraidas.append(f"{uc_limpa} {pct_float:.2f}".replace(".", ","))
-        linhas_excel.append(i + 1)  # Número real da linha no Excel (base 1)
+        limite_busca = min(30, ws.nrows)
+        for i in range(limite_busca):
+            for j in range(ws.ncols):
+                val = ws.cell_value(i, j)
+                if val is None or str(val).strip() == "":
+                    continue
+                txt = str(val).strip().lower()
+                if txt == "unidade consumidora":
+                    linha_cabecalho = i
+                    col_uc = j
+                elif linha_cabecalho == i and ("excedente" in txt or "%" in txt or "percent" in txt):
+                    col_pct = j
+            if linha_cabecalho is not None and col_uc is not None and col_pct is not None:
+                break
+
+        if linha_cabecalho is None:
+            linha_cabecalho, col_uc, col_pct = 9, 2, 4
+        elif col_pct is None:
+            col_pct = col_uc + 2 if (col_uc + 2) < ws.ncols else (col_uc + 1)
+
+        for i in range(linha_cabecalho + 1, ws.nrows):
+            if col_uc >= ws.ncols:
+                break
+            uc_val = ws.cell_value(i, col_uc)
+            if uc_val is None or str(uc_val).strip() == "":
+                continue
+
+            uc_limpa = PADRAO_NAO_DIGITOS.sub("", str(uc_val).strip())
+            if not uc_limpa:
+                continue
+
+            pct_float = 0.0
+            if col_pct < ws.ncols:
+                c_type = ws.cell_type(i, col_pct)
+                c_val = ws.cell_value(i, col_pct)
+
+                if c_type == xlrd.XL_CELL_NUMBER:
+                    xf = wb.xf_list[ws.cell_xf_index(i, col_pct)]
+                    fmt = wb.format_map[xf.format_key].format_str or ""
+                    pct_float = float(c_val) * 100.0 if "%" in fmt else float(c_val)
+                elif c_val is not None and str(c_val).strip() != "":
+                    pct_s = str(c_val).strip().replace("%", "").replace(",", ".")
+                    try:
+                        pct_float = float(pct_s)
+                    except ValueError:
+                        pct_float = 0.0
+
+            linhas_extraidas.append(f"{uc_limpa} {pct_float:.2f}".replace(".", ","))
+            linhas_excel.append(i + 1)
+    else:
+        import openpyxl
+
+        wb = openpyxl.load_workbook(arquivo_upload, data_only=True, read_only=True)
+        ws = wb["Lista de Rateio"] if "Lista de Rateio" in wb.sheetnames else wb.worksheets[0]
+
+        linha_cabecalho = None
+        col_uc = None
+        col_pct = None
+
+        for i, row in enumerate(ws.iter_rows(min_row=1, max_row=30)):
+            for j, cell in enumerate(row):
+                val = cell.value
+                if val is None or str(val).strip() == "":
+                    continue
+                txt = str(val).strip().lower()
+                if txt == "unidade consumidora":
+                    linha_cabecalho = i + 1  # base 1
+                    col_uc = j
+                elif linha_cabecalho == (i + 1) and ("excedente" in txt or "%" in txt or "percent" in txt):
+                    col_pct = j
+            if linha_cabecalho is not None and col_uc is not None and col_pct is not None:
+                break
+
+        if linha_cabecalho is None:
+            linha_cabecalho, col_uc, col_pct = 10, 2, 4
+        elif col_pct is None:
+            col_pct = col_uc + 2
+
+        linhas_vazias_seguidas = 0
+        for r_idx, row in enumerate(ws.iter_rows(min_row=linha_cabecalho + 1), start=linha_cabecalho + 1):
+            if col_uc >= len(row):
+                break
+            uc_val = row[col_uc].value
+            if uc_val is None or str(uc_val).strip() == "":
+                linhas_vazias_seguidas += 1
+                # Evita percorrer 1 milhão de linhas vazias no modelo oficial
+                if linhas_vazias_seguidas >= 200:
+                    break
+                continue
+            linhas_vazias_seguidas = 0
+
+            uc_limpa = PADRAO_NAO_DIGITOS.sub("", str(uc_val).strip())
+            if not uc_limpa:
+                continue
+
+            pct_float = 0.0
+            if col_pct < len(row):
+                pct_cell = row[col_pct]
+                c_val = pct_cell.value
+                if isinstance(c_val, (int, float)) and not isinstance(c_val, bool):
+                    fmt = str(pct_cell.number_format or "")
+                    pct_float = float(c_val) * 100.0 if "%" in fmt else float(c_val)
+                elif c_val is not None and str(c_val).strip() != "":
+                    pct_s = str(c_val).strip().replace("%", "").replace(",", ".")
+                    try:
+                        pct_float = float(pct_s)
+                    except ValueError:
+                        pct_float = 0.0
+
+            linhas_extraidas.append(f"{uc_limpa} {pct_float:.2f}".replace(".", ","))
+            linhas_excel.append(r_idx)
+
+        wb.close()
 
     return "\n".join(linhas_extraidas), linhas_excel
 
