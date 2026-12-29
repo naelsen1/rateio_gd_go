@@ -820,7 +820,7 @@ with st.sidebar:
             unsafe_allow_html=True,
         )
     else:
-        st.caption(f"Idealizado por Naelsen Pinho do Nascimento • {agora.year}")
+        st.caption(f"Criado, idealizado e executado por Naelsen Pinho do Nascimento • {agora.year}")
 
     if msg_data_especial:
         st.markdown(
